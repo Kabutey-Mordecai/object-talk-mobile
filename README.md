@@ -6,6 +6,12 @@ freezes, and the object lifts out of the photo. It hovers, talks in its own
 Gemini voice, and answers questions about itself, but only about itself
 ("I'm a shoe, not a car").
 
+## Screenshots
+
+| Sign in | Scan an object | Talk to it |
+| :---: | :---: | :---: |
+| <img src="docs/screenshots/sign_in.png" alt="Sign in screen" width="240" /> | <img src="docs/screenshots/scan.png" alt="Camera scan viewfinder" width="240" /> | <img src="docs/screenshots/conversation.png" alt="Hovering object conversation screen" width="240" /> |
+
 | Piece | Swift app | Here |
 | --- | --- | --- |
 | Auth | Firebase + GoogleSignIn | `firebase_auth` + `google_sign_in` 7 (`lib/auth/`) |
@@ -42,6 +48,15 @@ flutter run
 ```bash
 flutter analyze && flutter test
 ```
+
+## Contributing
+
+Contributions are welcome! See [CONTRIBUTING.md](CONTRIBUTING.md) for setup
+instructions, project layout, and pull request guidelines.
+
+## License
+
+This project is licensed under the [MIT License](LICENSE).
 
 Gambarino (the objects' voice on screen) is from Fontshare under the Fontshare
 Free License (`assets/fonts/FFL.txt`).
