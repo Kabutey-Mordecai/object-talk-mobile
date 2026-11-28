@@ -48,6 +48,10 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   /// The frozen frame (screen resolution, capped) once a scan starts.
   Uint8List? _frame;
   Cutout? _cutout;
+
+  /// Whether the frozen frame is bright under the reticle, so the searching
+  /// orb draws in dark ink instead of vanishing into a white scene.
+  bool _brightScene = false;
   Conversation? _conversation;
 
   @override
@@ -108,7 +112,15 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     // here works on the still, so there is no reason to keep ARKit running.
     _session = null;
     await _releaseSession(session);
+    var bright = false;
+    try {
+      bright = await isBrightCentre(chatPhoto);
+    } catch (e) {
+      debugPrint('Could not measure frame brightness: $e');
+    }
+    if (!mounted) return;
     setState(() {
+      _brightScene = bright;
       _frame = full;
       _phase = _Phase.identifying;
       _error = null;
@@ -228,7 +240,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
           else if (frame != null)
             Image.memory(frame, fit: BoxFit.cover, gaplessPlayback: true),
           if (_phase != _Phase.talking) ...[
-            IgnorePointer(child: _Reticle(identifying: _phase == _Phase.identifying)),
+            IgnorePointer(child: _Reticle(identifying: _phase == _Phase.identifying, brightScene: _brightScene)),
             Positioned(
               left: 24,
               right: 24,
@@ -281,8 +293,9 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
 /// Rounded corner brackets framing the scan area. They breathe slowly while
 /// waiting and close in, holding a searching orb, while identifying.
 class _Reticle extends StatefulWidget {
-  const _Reticle({required this.identifying});
+  const _Reticle({required this.identifying, required this.brightScene});
   final bool identifying;
+  final bool brightScene;
 
   @override
   State<_Reticle> createState() => _ReticleState();
@@ -319,11 +332,11 @@ class _ReticleState extends State<_Reticle> with SingleTickerProviderStateMixin 
               child: SizedBox.square(
                 dimension: s,
                 child: widget.identifying
-                    ? const Center(
+                    ? Center(
                         child: ThinkingOrb(
                           state: OrbState.searching,
                           size: 72,
-                          theme: OrbTheme.dark,
+                          theme: widget.brightScene ? OrbTheme.light : OrbTheme.dark,
                           semanticLabel: 'Identifying object',
                         ),
                       )
@@ -348,15 +361,21 @@ class _BracketPainter extends CustomPainter {
     final arm = size.width * 0.16;
     const r = 14.0;
     final w = size.width, h = size.height;
-    for (final (x, y, dx, dy) in [(0.0, 0.0, 1.0, 1.0), (w, 0.0, -1.0, 1.0), (0.0, h, 1.0, -1.0), (w, h, -1.0, -1.0)]) {
-      canvas.drawPath(
+    final corners = [
+      for (final (x, y, dx, dy) in [(0.0, 0.0, 1.0, 1.0), (w, 0.0, -1.0, 1.0), (0.0, h, 1.0, -1.0), (w, h, -1.0, -1.0)])
         Path()
           ..moveTo(x, y + dy * arm)
           ..lineTo(x, y + dy * r)
           ..quadraticBezierTo(x, y, x + dx * r, y)
           ..lineTo(x + dx * arm, y),
-        paint,
-      );
+    ];
+    // An ink keyline under the bone stroke keeps the corners on a bright
+    // scene; on a dark one it disappears into the picture.
+    for (final c in corners) {
+      canvas.drawPath(c, _keyline(paint.strokeWidth));
+    }
+    for (final c in corners) {
+      canvas.drawPath(c, paint);
     }
   }
 
@@ -388,6 +407,16 @@ class _Caption extends StatelessWidget {
     );
   }
 }
+
+/// Ink edge drawn under bone chrome over the camera image: tight (1.5 px each
+/// side), no blur, so it reads as an edge rather than a glow.
+const _keylineInk = Color(0x5C14110F);
+
+Paint _keyline(double strokeWidth) => Paint()
+  ..color = _keylineInk
+  ..strokeWidth = strokeWidth + 3
+  ..strokeCap = StrokeCap.round
+  ..style = PaintingStyle.stroke;
 
 /// Camera-style shutter. While busy the ring turns into a travelling arc.
 class _Shutter extends StatefulWidget {
@@ -451,6 +480,8 @@ class _ShutterPainter extends CustomPainter {
       ..strokeWidth = 4
       ..strokeCap = StrokeCap.round;
     final rect = Rect.fromCircle(center: c, radius: size.width / 2 - 2);
+    // Keylines first (see _keyline), so the ring and disc read on a bright scene.
+    canvas.drawCircle(c, size.width / 2 - 2, _keyline(ring.strokeWidth));
     if (busy) {
       canvas.drawCircle(c, size.width / 2 - 2, ring..color = Palette.bone.withValues(alpha: 0.25));
       canvas.drawArc(rect, turn * 2 * math.pi, math.pi * 0.6, false, ring..color = Palette.bone);
@@ -459,6 +490,7 @@ class _ShutterPainter extends CustomPainter {
     }
     // The inner disc dips when pressed and shrinks to a dot while busy.
     final inner = busy ? 10.0 : (pressed ? size.width / 2 - 12 : size.width / 2 - 9);
+    canvas.drawCircle(c, inner + 1.5, Paint()..color = _keylineInk);
     canvas.drawCircle(c, inner, Paint()..color = Palette.bone);
   }
 

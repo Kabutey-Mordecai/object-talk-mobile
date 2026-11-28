@@ -102,6 +102,34 @@ Rect? opaqueBounds(Uint8List rgba, int width, int height, Rect within) {
   return Rect.fromLTRB(minX.toDouble(), minY.toDouble(), maxX + 1.0, maxY + 1.0);
 }
 
+/// Whether the middle of [frame] (PNG) is bright, so chrome drawn over it
+/// needs dark ink. Decodes a 32 px copy; cheap enough to run on every scan.
+Future<bool> isBrightCentre(Uint8List frame) async {
+  final codec = await ui.instantiateImageCodec(frame, targetWidth: 32);
+  final image = (await codec.getNextFrame()).image;
+  codec.dispose();
+  try {
+    final data = await image.toByteData(format: ui.ImageByteFormat.rawStraightRgba);
+    return data != null && centreLuminance(data.buffer.asUint8List(), image.width, image.height) > 0.62;
+  } finally {
+    image.dispose();
+  }
+}
+
+/// Mean relative luminance (0..1) of the middle half of an RGBA image.
+@visibleForTesting
+double centreLuminance(Uint8List rgba, int width, int height) {
+  var sum = 0.0, n = 0;
+  for (var y = height ~/ 4; y < height - height ~/ 4; y++) {
+    for (var x = width ~/ 4; x < width - width ~/ 4; x++) {
+      final i = (y * width + x) * 4;
+      sum += (0.2126 * rgba[i] + 0.7152 * rgba[i + 1] + 0.0722 * rgba[i + 2]) / 255;
+      n++;
+    }
+  }
+  return n == 0 ? 0 : sum / n;
+}
+
 Future<Uint8List> _crop(ui.Image image, Rect px) async {
   final recorder = ui.PictureRecorder();
   ui.Canvas(recorder).drawImageRect(image, px, Rect.fromLTWH(0, 0, px.width, px.height), ui.Paint());

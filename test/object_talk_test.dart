@@ -211,6 +211,33 @@ void main() {
     expect(opaqueBounds(Uint8List(w * h * 4), w, h, const Rect.fromLTRB(0, 0, 10, 8)), isNull);
   });
 
+  test('centreLuminance reads the middle of the frame, not its edges', () {
+    const w = 8, h = 8;
+    final rgba = Uint8List(w * h * 4);
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        final inside = x >= 2 && x < 6 && y >= 2 && y < 6;
+        rgba.setAll((y * w + x) * 4, inside ? [255, 255, 255, 255] : [0, 0, 0, 255]);
+      }
+    }
+    expect(centreLuminance(rgba, w, h), closeTo(1, 1e-9));
+    expect(centreLuminance(Uint8List(w * h * 4), w, h), 0);
+  });
+
+  testWidgets('isBrightCentre tells a white studio shot from a dark room', (tester) async {
+    Future<Uint8List> png(Color c) async {
+      final recorder = PictureRecorder();
+      Canvas(recorder).drawRect(const Rect.fromLTWH(0, 0, 64, 96), Paint()..color = c);
+      final image = await recorder.endRecording().toImage(64, 96);
+      return (await image.toByteData(format: ImageByteFormat.png))!.buffer.asUint8List();
+    }
+
+    await tester.runAsync(() async {
+      expect(await isBrightCentre(await png(const Color(0xFFEDEEF0))), isTrue);
+      expect(await isBrightCentre(await png(const Color(0xFF2A2622))), isFalse);
+    });
+  });
+
   group('speechFromAudio', () {
     test('passes raw PCM through and reads the rate from the mime type', () {
       final pcm = Uint8List.fromList([1, 2, 3, 4]);
