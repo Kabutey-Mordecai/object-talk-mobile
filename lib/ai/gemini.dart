@@ -9,12 +9,9 @@ import 'persona.dart';
 /// ships in the app and there is no custom backend.
 const _model = 'gemini-3.8-flash';
 
-/// TTS models in order of preference. 3.1 first: it still takes a spoken-style
-/// direction, which is what gives each object its accent. 3.8 reads everything
-/// verbatim and only offers accents through voice-library ids, which can't be
-/// listed without an API key; it stays as the fallback.
-// ponytail: switch to 3.8 + accented voice ids once the Firebase SDK supports them.
-const _ttsModels = ['gemini-3.1-flash-tts-preview', 'gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
+/// TTS models in order of preference. 3.8 first (reads input verbatim; does not
+/// take a spoken-style direction prefix); 3.8-lite and 3.1 stay as fallbacks.
+const _ttsModels = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview'];
 
 /// Whether [model] takes a delivery direction in the text, rather than
 /// reading its whole input aloud (3.8 does the latter).

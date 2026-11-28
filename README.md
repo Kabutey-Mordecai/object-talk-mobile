@@ -18,7 +18,7 @@ Gemini voice, and answers questions about itself, but only about itself
 | Identify + persona | `FirebaseAIEngines` / `PersonaBuilder` | `firebase_ai`, `gemini-3.8-flash` (`lib/ai/`) |
 | Subject cutout | Vision `SubjectCutout` | Vision on iOS (`ios/Runner/AppDelegate.swift`), ML Kit on Android (`MainActivity.kt`), `lib/vision/` |
 | Hovering character | RealityKit card | `lib/camera/object_stage.dart`: lift-out, hover, tilt parallax, voice-driven motion |
-| Voice out | Gemini TTS via backend | Gemini TTS via Firebase AI Logic, `gemini-3.1-flash-tts-preview` (`lib/voice/`) |
+| Voice out | Gemini TTS via backend | Gemini TTS via Firebase AI Logic, `gemini-3.8-flash-tts` (`lib/voice/`) |
 | Voice in | `SFSpeechRecognizer` | `speech_to_text` |
 
 The persona builder casts a specific character from what the photo shows (wear,
