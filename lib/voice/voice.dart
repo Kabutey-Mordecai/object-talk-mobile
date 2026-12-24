@@ -160,7 +160,7 @@ class Voice implements Speaker {
     final text = speechText(line);
     if (persona == null || text.isEmpty) return;
     _queue.add(synthesize(text, persona).then<_Clip?>(
-      (speech) => compute((Speech s) => _Clip(s), speech),
+      _Clip.new,
       onError: (Object e) {
         // Voice sits on top of the transcript; a failed line is skipped.
         debugPrint('TTS failed: $e');

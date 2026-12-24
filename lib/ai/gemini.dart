@@ -44,9 +44,17 @@ String? get ttsModel => _tts?.$2;
 /// then Agent Platform / Vertex AI (Blaze plan).
 List<FirebaseAI> get _backends => [FirebaseAI.googleAI(), FirebaseAI.agentPlatform()];
 
-/// Gemini 3 models take a thinking *level*; Gemini 2.5 uses thinkingBudget.
-ThinkingConfig? _thinkingFor(String modelName) =>
-    modelName.startsWith('gemini-3') ? ThinkingConfig.withThinkingLevel(ThinkingLevel.low) : null;
+/// Gemini 3.5 Flash Lite supports `minimal` thinking for fastest chat replies;
+/// `gemini-3.8-flash` requires at least `low`.
+ThinkingConfig? _thinkingFor(String modelName) {
+  if (modelName.startsWith('gemini-3.5')) {
+    return ThinkingConfig.withThinkingLevel(ThinkingLevel.minimal);
+  }
+  if (modelName.startsWith('gemini-3')) {
+    return ThinkingConfig.withThinkingLevel(ThinkingLevel.low);
+  }
+  return null;
+}
 
 /// A reply that goes quiet this long is treated as dropped, not left spinning.
 const _replyStall = Duration(seconds: 25);
@@ -122,7 +130,7 @@ class PersonaChat {
           model: modelName,
           generationConfig: GenerationConfig(
             temperature: 0.95,
-            maxOutputTokens: 400,
+            maxOutputTokens: 180,
             thinkingConfig: _thinkingFor(modelName),
           ),
           systemInstruction: Content.system(persona.systemPrompt),
