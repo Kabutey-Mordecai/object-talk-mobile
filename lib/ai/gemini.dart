@@ -7,17 +7,25 @@ import 'persona.dart';
 /// Firebase AI Logic for every AI call: identification, in-character chat and
 /// Gemini text-to-speech. Auth is Firebase Auth + App Check, so no API key
 /// ships in the app and there is no custom backend.
-const _model = 'gemini-3.8-flash';
+/// Chat & vision models in order of preference. Falls back to `gemini-2.5-flash`
+/// so the app works smoothly on the free Gemini Developer API (Spark plan).
+@visibleForTesting
+const chatModels = ['gemini-3.8-flash', 'gemini-2.5-flash'];
 
 /// TTS models in order of preference. 3.1 first because it accepts a spoken-style
 /// direction prefix (so character accents and tone come through without being
-/// read aloud); 3.8 and 3.8-lite stay as verbatim fallbacks.
+/// read aloud); 2.5 preview TTS and 3.8 stay as fallbacks.
 @visibleForTesting
-const ttsModels = ['gemini-3.1-flash-tts-preview', 'gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
+const ttsModels = [
+  'gemini-3.1-flash-tts-preview',
+  'gemini-2.5-flash-preview-tts',
+  'gemini-3.8-flash-tts',
+  'gemini-3.8-flash-lite-tts',
+];
 
 /// Whether [model] takes a delivery direction in the text, rather than
 /// reading its whole input aloud (3.8 does the latter).
-bool _takesDirection(String model) => model.startsWith('gemini-3.1');
+bool _takesDirection(String model) => model.startsWith('gemini-3.1') || model.startsWith('gemini-2.5');
 
 /// Builds the text input sent to [modelName] for [persona].
 @visibleForTesting
@@ -29,12 +37,16 @@ String ttsPromptForModel(String modelName, String text, Persona persona) => _tak
 /// The TTS model in use once one has worked, for logs and the smoke test.
 String? get ttsModel => _tts?.$2;
 
-FirebaseAI get _ai => FirebaseAI.agentPlatform();
+/// The chat/vision (backend, model) pair that worked, reused for the session.
+(FirebaseAI, String)? _chatBackend;
 
-/// Gemini 3 models take a thinking *level*; the 2.x-style `thinkingBudget: 0`
-/// doesn't switch thinking off for them. `minimal` is rejected by
-/// gemini-3.8-flash ("Thinking level is unsupported"), so use the lowest it takes.
-final _fast = ThinkingConfig.withThinkingLevel(ThinkingLevel.low);
+/// Backends in order: Gemini Developer API (works on free Spark plan) first,
+/// then Agent Platform / Vertex AI (Blaze plan).
+List<FirebaseAI> get _backends => [FirebaseAI.googleAI(), FirebaseAI.agentPlatform()];
+
+/// Gemini 3 models take a thinking *level*; Gemini 2.5 uses thinkingBudget.
+ThinkingConfig? _thinkingFor(String modelName) =>
+    modelName.startsWith('gemini-3') ? ThinkingConfig.withThinkingLevel(ThinkingLevel.low) : null;
 
 /// A reply that goes quiet this long is treated as dropped, not left spinning.
 const _replyStall = Duration(seconds: 25);
@@ -42,50 +54,75 @@ const _replyStall = Duration(seconds: 25);
 /// Identify the object in [image] and cast its character.
 /// Throws [NotIdentifiedException] or [PersonaFormatException].
 Future<Persona> identifyObject(Uint8List image, {required String mimeType}) async {
-  final model = _ai.generativeModel(
-    model: _model,
-    generationConfig: GenerationConfig(
-      // Warm enough for an original character, cool enough for valid JSON.
-      temperature: 0.9,
-      maxOutputTokens: 1200,
-      responseMimeType: 'application/json',
-      thinkingConfig: _fast,
-    ),
-  );
-  final clock = Stopwatch()..start();
-  final response = await model.generateContent([
-    Content.multi([TextPart(identificationPrompt), InlineDataPart(mimeType, image)]),
-  ]);
-  debugPrint('timing identify: ${clock.elapsedMilliseconds} ms');
-  final text = response.text;
-  if (text == null || text.isEmpty) {
-    throw const PersonaFormatException('empty identification response');
+  Future<Persona> run(FirebaseAI ai, String modelName) async {
+    final model = ai.generativeModel(
+      model: modelName,
+      generationConfig: GenerationConfig(
+        // Warm enough for an original character, cool enough for valid JSON.
+        temperature: 0.9,
+        maxOutputTokens: 1200,
+        responseMimeType: 'application/json',
+        thinkingConfig: _thinkingFor(modelName),
+      ),
+    );
+    final clock = Stopwatch()..start();
+    final response = await model.generateContent([
+      Content.multi([TextPart(identificationPrompt), InlineDataPart(mimeType, image)]),
+    ]);
+    debugPrint('timing identify ($modelName): ${clock.elapsedMilliseconds} ms');
+    final text = response.text;
+    if (text == null || text.isEmpty) {
+      throw const PersonaFormatException('empty identification response');
+    }
+    return parsePersona(text);
   }
-  return parsePersona(text);
+
+  if (_chatBackend case (final ai, final modelName)) return run(ai, modelName);
+
+  FirebaseAIException? lastError;
+  for (final ai in _backends) {
+    for (final modelName in chatModels) {
+      try {
+        final persona = await run(ai, modelName);
+        _chatBackend = (ai, modelName);
+        debugPrint('Identify/Chat using $modelName');
+        return persona;
+      } on FirebaseAIException catch (e) {
+        debugPrint('Identify $modelName unavailable: ${e.message}');
+        lastError = e;
+      }
+    }
+  }
+  throw lastError!;
 }
 
 /// One persona conversation. The [ChatSession] holds the history, opening with
 /// the photo so the object can talk about what it actually looks like.
 class PersonaChat {
   PersonaChat(Persona persona, {required Uint8List photo, required String mimeType})
-      : _session = _ai
-            .generativeModel(
-              model: _model,
-              generationConfig: GenerationConfig(
-                temperature: 0.95,
-                maxOutputTokens: 400,
-                thinkingConfig: _fast,
-              ),
-              systemInstruction: Content.system(persona.systemPrompt),
-            )
-            .startChat(history: [
-          // History must open with a user turn and alternate.
-          Content.multi([
-            InlineDataPart(mimeType, photo),
-            TextPart('This is you. You have just come alive and noticed me looking at you.'),
-          ]),
-          Content.model([TextPart(persona.greeting)]),
-        ]);
+      : _session = _createSession(persona, photo: photo, mimeType: mimeType);
+
+  static ChatSession _createSession(Persona persona, {required Uint8List photo, required String mimeType}) {
+    final (ai, modelName) = _chatBackend ?? (FirebaseAI.googleAI(), chatModels.first);
+    return ai
+        .generativeModel(
+          model: modelName,
+          generationConfig: GenerationConfig(
+            temperature: 0.95,
+            maxOutputTokens: 400,
+            thinkingConfig: _thinkingFor(modelName),
+          ),
+          systemInstruction: Content.system(persona.systemPrompt),
+        )
+        .startChat(history: [
+      // History must open with a user turn and alternate.
+      Content.multi([
+        InlineDataPart(mimeType, photo),
+        TextPart('This is you. You have just come alive and noticed me looking at you.'),
+      ]),
+      Content.model([TextPart(persona.greeting)]),
+    ]);
+  }
 
   final ChatSession _session;
 
@@ -160,8 +197,8 @@ Future<Speech> synthesize(String text, Persona persona) async {
   if (_tts case (final ai, final modelName)) return run(ai, modelName);
 
   final errors = <String>[];
-  for (final modelName in ttsModels) {
-    for (final ai in [_ai, FirebaseAI.googleAI()]) {
+  for (final ai in _backends) {
+    for (final modelName in ttsModels) {
       try {
         final speech = await run(ai, modelName);
         _tts = (ai, modelName);
