@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:firebase_app_check/firebase_app_check.dart';
@@ -22,17 +23,19 @@ const _serverClientId = String.fromEnvironment('GOOGLE_SERVER_CLIENT_ID');
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
-  // Same App Check setup as the Swift app: debug provider for dev and profile builds
-  // (register the printed token in the console), attestation in release.
-  await FirebaseAppCheck.instance.activate(
-    providerApple: !kReleaseMode ? const AppleDebugProvider() : const AppleAppAttestWithDeviceCheckFallbackProvider(),
-    providerAndroid: !kReleaseMode ? const AndroidDebugProvider() : const AndroidPlayIntegrityProvider(),
-  );
-  await GoogleSignIn.instance.initialize(
-    clientId: Platform.isIOS ? DefaultFirebaseOptions.ios.iosClientId : null,
-    serverClientId: _serverClientId.isEmpty ? null : _serverClientId,
-  );
-  await Voice.configureAudioSession();
+  // Run App Check & Google Sign-In init in parallel; audio session configures
+  // asynchronously so first paint isn't delayed.
+  await Future.wait([
+    FirebaseAppCheck.instance.activate(
+      providerApple: !kReleaseMode ? const AppleDebugProvider() : const AppleAppAttestWithDeviceCheckFallbackProvider(),
+      providerAndroid: !kReleaseMode ? const AndroidDebugProvider() : const AndroidPlayIntegrityProvider(),
+    ),
+    GoogleSignIn.instance.initialize(
+      clientId: Platform.isIOS ? DefaultFirebaseOptions.ios.iosClientId : null,
+      serverClientId: _serverClientId.isEmpty ? null : _serverClientId,
+    ),
+  ]);
+  unawaited(Voice.configureAudioSession());
   runApp(const ObjectTalkApp());
 }
 

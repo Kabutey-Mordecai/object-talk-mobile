@@ -20,12 +20,14 @@ import '../ai/persona.dart';
 import '../auth/auth.dart';
 import '../conversation/conversation.dart';
 import '../conversation/conversation_panel.dart';
+import '../ui/orb.dart';
+import '../ui/splash.dart';
 import '../ui/theme.dart';
 import '../vision/cutout.dart';
 import '../voice/voice.dart';
 import 'object_stage.dart';
 
-enum _Phase { live, identifying, talking }
+enum _Phase { ready, live, identifying, talking }
 
 /// The space above the conversation panel the object hovers in.
 const _hoverBand = (0.08, 0.56);
@@ -42,7 +44,8 @@ class CameraScreen extends StatefulWidget {
 class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver {
   ARSessionManager? _session;
   final _voice = Voice();
-  _Phase _phase = _Phase.live;
+  _Phase _phase = _Phase.ready;
+  bool _cameraReady = false;
   String? _error;
 
   /// The frozen frame (screen resolution, capped) once a scan starts.
@@ -92,6 +95,16 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     objects.onInitialize();
     session.onError = (e) => debugPrint('AR error: $e');
     _session = session;
+    if (mounted && !_cameraReady) setState(() => _cameraReady = true);
+  }
+
+  void _openCamera() {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _cameraReady = false;
+      _error = null;
+      _phase = _Phase.live;
+    });
   }
 
   Future<void> _scan() async {
@@ -158,6 +171,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
       if (mounted) {
         setState(() {
           _frame = null;
+          _cameraReady = false;
           _phase = _Phase.live;
           _error = _describe(e);
         });
@@ -165,16 +179,17 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     }
   }
 
-  /// The AR frame at up to 1800 px (cutout), 1024 px (identification) and
-  /// 512 px (kept in the chat history, so it is re-sent every turn).
+  /// The AR frame at up to 1280 px (cutout), 768 px (identification) and
+  /// 384 px (kept in the chat history), resized in parallel for fast scans.
   static Future<(Uint8List, Uint8List, Uint8List)> _captureFrame(ARSessionManager session) async {
     final shot = await session.snapshot();
     if (shot is! MemoryImage) throw StateError('Snapshot was not in memory');
-    return (
-      await _resized(shot.bytes, 1800),
-      await _resized(shot.bytes, 1024),
-      await _resized(shot.bytes, 512),
-    );
+    final [full, small, chatPhoto] = await Future.wait([
+      _resized(shot.bytes, 1280),
+      _resized(shot.bytes, 768),
+      _resized(shot.bytes, 384),
+    ]);
+    return (full, small, chatPhoto);
   }
 
   static Future<Uint8List> _resized(Uint8List bytes, int longSide) async {
@@ -215,6 +230,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
       _conversation = null;
       _cutout = null;
       _frame = null;
+      _cameraReady = false;
       _phase = _Phase.live;
     });
     // The panel still listens until this frame rebuilds without it.
@@ -235,7 +251,9 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
       body: Stack(
         fit: StackFit.expand,
         children: [
-          if (_phase == _Phase.live)
+          if (_phase == _Phase.ready)
+            _ReadyHome(onStart: _openCamera)
+          else if (_phase == _Phase.live)
             ARView(
               onARViewCreated: _onARViewCreated,
               planeDetectionConfig: PlaneDetectionConfig.none,
@@ -246,7 +264,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
             ObjectStage(frame: frame, cutout: cutout, level: () => _voice.level, hoverBand: _hoverBand)
           else if (frame != null)
             Image.memory(frame, fit: BoxFit.cover, gaplessPlayback: true),
-          if (_phase != _Phase.talking) ...[
+          if (_phase == _Phase.live || _phase == _Phase.identifying) ...[
             IgnorePointer(child: _Reticle(identifying: _phase == _Phase.identifying, brightScene: _brightScene)),
             Positioned(
               left: 24,
@@ -260,11 +278,11 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
                       text: _error ??
                           (_phase == _Phase.identifying
                               ? 'Looking closely…'
-                              : 'Point at one thing. Tap to wake it up.'),
+                              : (!_cameraReady ? 'Starting camera…' : 'Point at one thing. Tap to wake it up.')),
                       warn: _error != null,
                     ),
                     const SizedBox(height: 22),
-                    _Shutter(busy: _phase == _Phase.identifying, onPressed: _scan),
+                    _Shutter(busy: _phase == _Phase.identifying || !_cameraReady, onPressed: _scan),
                     const SizedBox(height: 18),
                   ],
                 ),
@@ -599,6 +617,67 @@ class _AccountButton extends StatelessWidget {
                     onSignOut();
                   },
                   child: const Text('Sign out', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Fast, lightweight home screen shown on launch so the app opens immediately
+/// without blocking on ARCore/camera initialization until the user taps Scan.
+class _ReadyHome extends StatelessWidget {
+  const _ReadyHome({required this.onStart});
+  final VoidCallback onStart;
+
+  @override
+  Widget build(BuildContext context) {
+    final user = FirebaseAuth.instance.currentUser;
+    final firstName = user?.displayName?.trim().split(' ').firstOrNull;
+    return ColoredBox(
+      color: Palette.ink,
+      child: SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(28, 48, 28, 28),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(
+                child: Center(
+                  child: CustomPaint(
+                    size: const Size.square(180),
+                    painter: OrbPainter(color: splashOrbColor, look: const Offset(0.2, -0.15)),
+                  ),
+                ),
+              ),
+              Text(
+                firstName != null && firstName.isNotEmpty ? 'Ready, $firstName?' : 'Ready to wake\nsomething up?',
+                style: const TextStyle(fontFamily: voiceFont, fontSize: 38, height: 1.12, color: Palette.bone),
+              ),
+              const SizedBox(height: 12),
+              const Text(
+                'Open the camera, point at any everyday object, and tap the shutter to hear it speak.',
+                style: TextStyle(fontSize: 16, height: 1.45, color: Palette.muted),
+              ),
+              const SizedBox(height: 32),
+              SizedBox(
+                width: double.infinity,
+                height: 58,
+                child: TextButton.icon(
+                  style: TextButton.styleFrom(
+                    backgroundColor: Palette.bone,
+                    foregroundColor: Palette.ink,
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                  ),
+                  onPressed: onStart,
+                  icon: const Icon(Icons.camera_alt_rounded, size: 22),
+                  label: const Text(
+                    'Scan an object',
+                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
+                  ),
                 ),
               ),
             ],

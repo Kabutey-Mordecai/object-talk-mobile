@@ -7,11 +7,11 @@ import 'persona.dart';
 /// Firebase AI Logic for every AI call: identification, in-character chat and
 /// Gemini text-to-speech. Auth is Firebase Auth + App Check, so no API key
 /// ships in the app and there is no custom backend.
-/// Chat & vision models in order of preference. Falls back to
-/// `gemini-3.5-flash-lite` when `gemini-3.8-flash` is overloaded or hits the
-/// free-tier 5 RPM limit.
+/// Chat & vision models in order of preference. `gemini-3.5-flash-lite` first
+/// for fast responses and higher free-tier quota, with `gemini-3.8-flash` as
+/// fallback.
 @visibleForTesting
-const chatModels = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+const chatModels = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
 
 /// TTS models in order of preference. 3.1 first because it accepts a spoken-style
 /// direction prefix (so character accents and tone come through without being

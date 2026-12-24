@@ -49,7 +49,7 @@ class Splash extends StatefulWidget {
 }
 
 class _SplashState extends State<Splash> with SingleTickerProviderStateMixin {
-  late final _wake = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100));
+  late final _wake = AnimationController(vsync: this, duration: const Duration(milliseconds: 550));
   bool _done = false;
 
   @override
@@ -88,7 +88,7 @@ class _SplashState extends State<Splash> with SingleTickerProviderStateMixin {
   @override
   Widget build(BuildContext context) {
     return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 450),
+      duration: const Duration(milliseconds: 250),
       child: _done
           ? KeyedSubtree(key: const ValueKey('app'), child: widget.child)
           : ColoredBox(
