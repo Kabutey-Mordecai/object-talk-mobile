@@ -129,10 +129,15 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     try {
       final persona = await identifyObject(small, mimeType: 'image/png');
       _voice.persona = persona;
+      final chat = PersonaChat(persona, photo: chatPhoto, mimeType: 'image/png');
       final conversation = Conversation(
         persona,
         _voice,
-        reply: PersonaChat(persona, photo: chatPhoto, mimeType: 'image/png').reply,
+        reply: chat.reply,
+        onPersonaChanged: (updated) {
+          _voice.persona = updated;
+          chat.updatePersona(updated);
+        },
       );
       // Start synthesizing the greeting while the cutout is being made.
       conversation.speakGreeting();

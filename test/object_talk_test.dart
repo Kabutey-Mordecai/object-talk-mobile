@@ -185,6 +185,31 @@ void main() {
       c.send('   ');
       expect(c.messages, hasLength(1));
     });
+
+    test('updatePersona updates voice, age, direction and notifies listeners', () {
+      Persona? notified;
+      var listenerCalls = 0;
+      final c = Conversation(
+        persona,
+        speaker,
+        reply: (_) => const Stream.empty(),
+        onPersonaChanged: (p) => notified = p,
+      )..addListener(() => listenerCalls++);
+
+      final updated = persona.copyWith(
+        voiceName: 'Algenib',
+        ageEstimate: 'made in 1978',
+        voiceDirection: 'elderly, gravelly, unhurried',
+      );
+      c.updatePersona(updated);
+
+      expect(c.persona.voiceName, 'Algenib');
+      expect(c.persona.ageEstimate, 'made in 1978');
+      expect(c.persona.voiceDirection, 'elderly, gravelly, unhurried');
+      expect(c.persona.systemPrompt, contains('made in 1978'));
+      expect(notified, same(updated));
+      expect(listenerCalls, 1);
+    });
   });
 
   test('loudness envelope tracks speech and normalises to the peak', () {

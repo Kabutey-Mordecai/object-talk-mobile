@@ -18,19 +18,34 @@ class Message {
 /// One conversation with a scanned object: transcript, streamed replies, and
 /// speech that starts on the first finished sentence.
 class Conversation extends ChangeNotifier {
-  Conversation(this.persona, this.speaker, {required Stream<String> Function(String message) reply})
-      : _reply = reply, // ignore: prefer_initializing_formals (public name reads better)
+  Conversation(
+    Persona persona,
+    this.speaker, {
+    required Stream<String> Function(String message) reply,
+    this.onPersonaChanged,
+  })  : _persona = persona,
+        _reply = reply, // ignore: prefer_initializing_formals (public name reads better)
         messages = [Message(fromUser: false, text: displayText(persona.greeting))];
 
-  final Persona persona;
+  Persona _persona;
+  Persona get persona => _persona;
+
   final Speaker speaker;
   final Stream<String> Function(String message) _reply;
+  final void Function(Persona updated)? onPersonaChanged;
   final List<Message> messages;
   final _splitter = SentenceSplitter();
   StreamSubscription<String>? _stream;
   bool _disposed = false;
 
   bool get isStreaming => _stream != null;
+
+  /// Update voice, delivery direction, age, or personality mid-conversation.
+  void updatePersona(Persona updated) {
+    _persona = updated;
+    onPersonaChanged?.call(updated);
+    _notify();
+  }
 
   /// The greeting goes to TTS in one piece so it is performed as one breath.
   void speakGreeting() => speaker.enqueue(persona.greeting);

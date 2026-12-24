@@ -109,6 +109,29 @@ class Persona {
   /// Where the object sits in the photo, normalised 0..1 (null if unknown).
   final Rect? box;
 
+  Persona copyWith({
+    String? voiceName,
+    String? voiceDirection,
+    String? ageEstimate,
+    String? personality,
+  }) =>
+      Persona(
+        identifiedAs: identifiedAs,
+        category: category,
+        description: description,
+        characterName: characterName,
+        personality: personality ?? this.personality,
+        speechHabits: speechHabits,
+        voiceName: voiceName ?? this.voiceName,
+        voiceDirection: voiceDirection ?? this.voiceDirection,
+        ageEstimate: ageEstimate ?? this.ageEstimate,
+        origin: origin,
+        facts: facts,
+        observations: observations,
+        greeting: greeting,
+        box: box,
+      );
+
   /// The chat system instruction: who the object is, how a person like that
   /// talks, and the hard rule that it only talks about itself.
   String get systemPrompt {

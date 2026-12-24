@@ -100,9 +100,22 @@ Future<Persona> identifyObject(Uint8List image, {required String mimeType}) asyn
 /// the photo so the object can talk about what it actually looks like.
 class PersonaChat {
   PersonaChat(Persona persona, {required Uint8List photo, required String mimeType})
-      : _session = _createSession(persona, photo: photo, mimeType: mimeType);
+      : _photo = photo,
+        _mimeType = mimeType,
+        _persona = persona,
+        _session = _createSession(persona, photo: photo, mimeType: mimeType);
 
-  static ChatSession _createSession(Persona persona, {required Uint8List photo, required String mimeType}) {
+  final Uint8List _photo;
+  final String _mimeType;
+  Persona _persona;
+  ChatSession _session;
+
+  static ChatSession _createSession(
+    Persona persona, {
+    required Uint8List photo,
+    required String mimeType,
+    List<Content>? priorTurns,
+  }) {
     final (ai, modelName) = _chatBackend ?? (FirebaseAI.googleAI(), chatModels.first);
     return ai
         .generativeModel(
@@ -121,10 +134,20 @@ class PersonaChat {
         TextPart('This is you. You have just come alive and noticed me looking at you.'),
       ]),
       Content.model([TextPart(persona.greeting)]),
+      ...?priorTurns,
     ]);
   }
 
-  final ChatSession _session;
+  /// Rebuild the chat session with updated persona details (e.g. age or
+  /// personality) while keeping the conversation history intact.
+  void updatePersona(Persona updated) {
+    final promptChanged = updated.ageEstimate != _persona.ageEstimate || updated.personality != _persona.personality;
+    _persona = updated;
+    if (!promptChanged) return;
+    final history = _session.history.toList();
+    final priorTurns = history.length > 2 ? history.sublist(2) : const <Content>[];
+    _session = _createSession(updated, photo: _photo, mimeType: _mimeType, priorTurns: priorTurns);
+  }
 
   /// Streams reply text chunks for [message].
   Stream<String> reply(String message) {
