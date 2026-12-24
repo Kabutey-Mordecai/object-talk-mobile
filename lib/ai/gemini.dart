@@ -7,25 +7,25 @@ import 'persona.dart';
 /// Firebase AI Logic for every AI call: identification, in-character chat and
 /// Gemini text-to-speech. Auth is Firebase Auth + App Check, so no API key
 /// ships in the app and there is no custom backend.
-/// Chat & vision models in order of preference. Falls back to `gemini-2.5-flash`
-/// so the app works smoothly on the free Gemini Developer API (Spark plan).
+/// Chat & vision models in order of preference. Falls back to
+/// `gemini-3.5-flash-lite` when `gemini-3.8-flash` is overloaded or hits the
+/// free-tier 5 RPM limit.
 @visibleForTesting
-const chatModels = ['gemini-3.8-flash', 'gemini-2.5-flash'];
+const chatModels = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
 
 /// TTS models in order of preference. 3.1 first because it accepts a spoken-style
 /// direction prefix (so character accents and tone come through without being
-/// read aloud); 2.5 preview TTS and 3.8 stay as fallbacks.
+/// read aloud); 3.8 and 3.8-lite stay as verbatim fallbacks.
 @visibleForTesting
 const ttsModels = [
   'gemini-3.1-flash-tts-preview',
-  'gemini-2.5-flash-preview-tts',
   'gemini-3.8-flash-tts',
   'gemini-3.8-flash-lite-tts',
 ];
 
 /// Whether [model] takes a delivery direction in the text, rather than
 /// reading its whole input aloud (3.8 does the latter).
-bool _takesDirection(String model) => model.startsWith('gemini-3.1') || model.startsWith('gemini-2.5');
+bool _takesDirection(String model) => model.startsWith('gemini-3.1');
 
 /// Builds the text input sent to [modelName] for [persona].
 @visibleForTesting
@@ -79,7 +79,7 @@ Future<Persona> identifyObject(Uint8List image, {required String mimeType}) asyn
 
   if (_chatBackend case (final ai, final modelName)) return run(ai, modelName);
 
-  FirebaseAIException? lastError;
+  FirebaseAIException? firstError;
   for (final ai in _backends) {
     for (final modelName in chatModels) {
       try {
@@ -89,11 +89,11 @@ Future<Persona> identifyObject(Uint8List image, {required String mimeType}) asyn
         return persona;
       } on FirebaseAIException catch (e) {
         debugPrint('Identify $modelName unavailable: ${e.message}');
-        lastError = e;
+        firstError ??= e;
       }
     }
   }
-  throw lastError!;
+  throw firstError!;
 }
 
 /// One persona conversation. The [ChatSession] holds the history, opening with

@@ -195,6 +195,8 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
         PersonaFormatException() => 'That one went quiet on me. Try scanning it again.',
         FirebaseAIException(:final message) when message.contains('PERMISSION_DENIED') =>
           'The AI service refused the request. Check Firebase AI Logic and App Check for this app.',
+        FirebaseAIException(:final message) when message.contains('Quota exceeded') || message.contains('overloaded') =>
+          'Gemini is busy or rate-limited on the free tier. Wait a moment and try again.',
         FirebaseAIException() => 'The AI service is having trouble right now. Try again in a moment.',
         _ => 'Something went wrong. Check your connection and try again.',
       };
