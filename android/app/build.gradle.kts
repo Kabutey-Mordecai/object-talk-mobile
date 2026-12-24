@@ -8,7 +8,7 @@ plugins {
 }
 
 android {
-    namespace = "dev.etornam.object_talk"
+    namespace = "com.objecttalk.app"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -18,7 +18,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "dev.etornam.object_talk"
+        applicationId = "com.objecttalk.app"
         // You can update the following values to match your application needs.
         // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 28 // ar_flutter_plugin_2 (ARCore + sceneview)

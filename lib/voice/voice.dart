@@ -210,6 +210,7 @@ class Voice implements Speaker {
   Future<void> dispose() async {
     await stop();
     await _player.dispose();
+    speaking.dispose();
   }
 }
 
@@ -281,5 +282,12 @@ class SpeechInput {
   Future<void> stop() async {
     await _stt.stop();
     listening.value = false;
+  }
+
+  Future<void> dispose() async {
+    await stop();
+    listening.dispose();
+    transcript.dispose();
+    problem.dispose();
   }
 }

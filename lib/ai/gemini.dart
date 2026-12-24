@@ -9,13 +9,22 @@ import 'persona.dart';
 /// ships in the app and there is no custom backend.
 const _model = 'gemini-3.8-flash';
 
-/// TTS models in order of preference. 3.8 first (reads input verbatim; does not
-/// take a spoken-style direction prefix); 3.8-lite and 3.1 stay as fallbacks.
-const _ttsModels = ['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts', 'gemini-3.1-flash-tts-preview'];
+/// TTS models in order of preference. 3.1 first because it accepts a spoken-style
+/// direction prefix (so character accents and tone come through without being
+/// read aloud); 3.8 and 3.8-lite stay as verbatim fallbacks.
+@visibleForTesting
+const ttsModels = ['gemini-3.1-flash-tts-preview', 'gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts'];
 
 /// Whether [model] takes a delivery direction in the text, rather than
 /// reading its whole input aloud (3.8 does the latter).
 bool _takesDirection(String model) => model.startsWith('gemini-3.1');
+
+/// Builds the text input sent to [modelName] for [persona].
+@visibleForTesting
+String ttsPromptForModel(String modelName, String text, Persona persona) => _takesDirection(modelName)
+    ? 'Say this as ${persona.characterName}, in a ${persona.voiceDirection} voice, '
+        'casually, like talking to a friend:\n$text'
+    : text;
 
 /// The TTS model in use once one has worked, for logs and the smoke test.
 String? get ttsModel => _tts?.$2;
@@ -132,10 +141,6 @@ Speech speechFromAudio(Uint8List bytes, String mimeType) {
 /// Speak [text] in [persona]'s voice and accent with Gemini TTS. `<laugh>`-style
 /// tags in [text] are performed rather than read.
 Future<Speech> synthesize(String text, Persona persona) async {
-  // A short lead-in the model treats as direction, not as words to say.
-  final directed = 'Say this as ${persona.characterName}, in a ${persona.voiceDirection} voice, '
-      'casually, like talking to a friend:\n$text';
-
   Future<Speech> run(FirebaseAI ai, String modelName) async {
     final model = ai.generativeModel(
       model: modelName,
@@ -145,7 +150,7 @@ Future<Speech> synthesize(String text, Persona persona) async {
       ),
     );
     final clock = Stopwatch()..start();
-    final response = await model.generateContent([Content.text(_takesDirection(modelName) ? directed : text)]);
+    final response = await model.generateContent([Content.text(ttsPromptForModel(modelName, text, persona))]);
     debugPrint('timing tts ($modelName): ${clock.elapsedMilliseconds} ms for ${text.length} chars');
     final audio = response.inlineDataParts.where((p) => p.mimeType.startsWith('audio/')).firstOrNull;
     if (audio == null) throw const PersonaFormatException('TTS returned no audio');
@@ -155,7 +160,7 @@ Future<Speech> synthesize(String text, Persona persona) async {
   if (_tts case (final ai, final modelName)) return run(ai, modelName);
 
   final errors = <String>[];
-  for (final modelName in _ttsModels) {
+  for (final modelName in ttsModels) {
     for (final ai in [_ai, FirebaseAI.googleAI()]) {
       try {
         final speech = await run(ai, modelName);

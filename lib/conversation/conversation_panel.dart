@@ -59,7 +59,7 @@ class _ConversationPanelState extends State<ConversationPanel> {
   @override
   void dispose() {
     _speech.problem.removeListener(_showSpeechProblem);
-    _speech.stop();
+    _speech.dispose();
     _input.dispose();
     super.dispose();
   }

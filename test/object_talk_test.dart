@@ -273,5 +273,31 @@ void main() {
       expect(speech.sampleRate, 22050);
       expect(speech.pcm, pcm);
     });
+
+    test('round-trips with encodeWav', () {
+      final pcm = Uint8List.fromList(List<int>.generate(64, (i) => i));
+      final wav = encodeWav(pcm, 24000);
+      final speech = speechFromAudio(wav, 'audio/wav');
+      expect(speech.sampleRate, 24000);
+      expect(speech.pcm, pcm);
+    });
+  });
+
+  group('TTS model routing', () {
+    test('prefers 3.1 TTS for voice direction and keeps 3.8 fallbacks', () {
+      expect(ttsModels.first, 'gemini-3.1-flash-tts-preview');
+      expect(ttsModels, containsAll(['gemini-3.8-flash-tts', 'gemini-3.8-flash-lite-tts']));
+    });
+
+    test('includes voice direction for 3.1 models and sends verbatim text for 3.8', () {
+      final persona = parsePersona(_caseJson);
+      final directed = ttsPromptForModel('gemini-3.1-flash-tts-preview', 'Hello there.', persona);
+      expect(directed, contains(persona.characterName));
+      expect(directed, contains(persona.voiceDirection));
+      expect(directed, endsWith('Hello there.'));
+
+      expect(ttsPromptForModel('gemini-3.8-flash-tts', 'Hello there.', persona), 'Hello there.');
+      expect(ttsPromptForModel('gemini-3.8-flash-lite-tts', 'Hello there.', persona), 'Hello there.');
+    });
   });
 }

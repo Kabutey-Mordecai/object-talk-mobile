@@ -1,4 +1,4 @@
-package dev.etornam.object_talk
+package com.objecttalk.app
 
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory

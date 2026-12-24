@@ -40,6 +40,7 @@ app.*.symbols
 app.*.map.json
 
 # Android Studio will place build artifacts here
+/android/build/
 /android/app/debug
 /android/app/profile
 /android/app/release
@@ -48,3 +49,17 @@ app.*.map.json
 .widget_preview/
 brag-output/
 .claude/
+
+# Local secrets & Firebase project config (regenerate with `flutterfire configure`)
+.env
+.env.*
+*.jks
+*.keystore
+*.p12
+*.pem
+*firebase-adminsdk*.json
+*service-account*.json
+.firebaserc
+android/app/google-services.json
+ios/Runner/GoogleService-Info.plist
+lib/firebase_options.dart
