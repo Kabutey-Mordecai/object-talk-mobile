@@ -35,7 +35,6 @@ class MainActivity : FlutterActivity() {
     private val segmenter by lazy {
         SubjectSegmentation.getClient(
             SubjectSegmenterOptions.Builder()
-                .enableForegroundBitmap()
                 .enableMultipleSubjects(
                     SubjectSegmenterOptions.SubjectResultOptions.Builder().enableSubjectBitmap().build(),
                 )
@@ -185,25 +184,28 @@ class MainActivity : FlutterActivity() {
 
     /**
      * Lifts the scanned object out of the frame with ML Kit subject
-     * segmentation. Decodes, selects the best-matching subject(s) for Gemini's
-     * [box], crops tightly on a background thread, and replies with
-     * `{"png": ByteArray, "rect": [left, top, right, bottom]}` (normalised 0..1)
-     * so Dart skips a second full-screen decode/scan/re-encode pass.
+     * segmentation. Calls `segmenter.process` on the main thread (ML Kit runs
+     * inference on its own pool), then performs IoU subject selection, tight
+     * cropping, and PNG compression on `ioExecutor` without manual bitmap
+     * recycling (which can SIGSEGV ML Kit's native GL thread).
      * [box] is [top, left, bottom, right], normalised with y from the top.
      */
     private fun lift(bytes: ByteArray, box: List<Double>?, result: MethodChannel.Result) {
-        ioExecutor.execute {
-            val frame = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            if (frame == null) {
-                mainHandler.post { result.error("DECODE", "could not decode image", null) }
-                return@execute
-            }
-            val fw = frame.width
-            val fh = frame.height
-            segmenter.process(InputImage.fromBitmap(frame, 0))
-                .addOnSuccessListener(ioExecutor) { segmentation ->
+        val opts = BitmapFactory.Options().apply { inPreferredConfig = Bitmap.Config.ARGB_8888 }
+        val frame = BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+            ?: return result.error("DECODE", "could not decode image", null)
+        val fw = frame.width
+        val fh = frame.height
+
+        segmenter.process(InputImage.fromBitmap(frame, 0))
+            .addOnSuccessListener { segmentation ->
+                val subjects = segmentation.subjects.filter { it.bitmap != null }
+                if (subjects.isEmpty()) {
+                    result.success(null)
+                    return@addOnSuccessListener
+                }
+                ioExecutor.execute {
                     try {
-                        val subjects = segmentation.subjects.filter { it.bitmap != null }
                         val targetBox = box?.takeIf { it.size == 4 }?.let { b ->
                             val (top, left, bottom, right) = b
                             Rect(
@@ -214,116 +216,81 @@ class MainActivity : FlutterActivity() {
                             )
                         }
 
-                        var cropped: Bitmap? = null
-                        var cropRect: Rect? = null
-
-                        if (subjects.isNotEmpty()) {
-                            val picked = if (targetBox != null && targetBox.width() > 0 && targetBox.height() > 0) {
-                                val boxArea = (targetBox.width().toDouble() * targetBox.height()).coerceAtLeast(1.0)
-                                val inner = Rect(
-                                    targetBox.left + (targetBox.width() * 0.25).toInt(),
-                                    targetBox.top + (targetBox.height() * 0.25).toInt(),
-                                    targetBox.left + (targetBox.width() * 0.75).toInt(),
-                                    targetBox.top + (targetBox.height() * 0.75).toInt(),
-                                )
-                                val scored = subjects.mapNotNull { s ->
-                                    val sr = Rect(s.startX, s.startY, s.startX + s.width, s.startY + s.height)
-                                    val inter = Rect(sr)
-                                    if (!inter.intersect(targetBox)) return@mapNotNull null
-                                    val interArea = inter.width().toDouble() * inter.height()
-                                    val subjArea = (s.width.toDouble() * s.height).coerceAtLeast(1.0)
-                                    val iou = interArea / (boxArea + subjArea - interArea)
-                                    val hitsInner = Rect.intersects(inner, sr)
-                                    Triple(s, iou, hitsInner to (subjArea / boxArea))
+                        val picked = if (targetBox != null && targetBox.width() > 0 && targetBox.height() > 0) {
+                            val boxArea = (targetBox.width().toDouble() * targetBox.height()).coerceAtLeast(1.0)
+                            val inner = Rect(
+                                targetBox.left + (targetBox.width() * 0.25).toInt(),
+                                targetBox.top + (targetBox.height() * 0.25).toInt(),
+                                targetBox.left + (targetBox.width() * 0.75).toInt(),
+                                targetBox.top + (targetBox.height() * 0.75).toInt(),
+                            )
+                            val scored = subjects.mapNotNull { s ->
+                                val sr = Rect(s.startX, s.startY, s.startX + s.width, s.startY + s.height)
+                                val inter = Rect(sr)
+                                if (!inter.intersect(targetBox)) return@mapNotNull null
+                                val interArea = inter.width().toDouble() * inter.height()
+                                val subjArea = (s.width.toDouble() * s.height).coerceAtLeast(1.0)
+                                val iou = interArea / (boxArea + subjArea - interArea)
+                                val hitsInner = Rect.intersects(inner, sr)
+                                Triple(s, iou, hitsInner to (subjArea / boxArea))
+                            }
+                            val focused = scored.filter { it.third.first && it.third.second <= 2.6 }
+                            when {
+                                focused.isNotEmpty() -> {
+                                    val bestIou = focused.maxOf { it.second }
+                                    focused.filter { it.second >= bestIou * 0.35 }.map { it.first }
                                 }
-                                // Prefer subjects inside Gemini's box that aren't giant background blobs.
-                                val focused = scored.filter { it.third.first && it.third.second <= 2.6 }
-                                when {
-                                    focused.isNotEmpty() -> {
-                                        val bestIou = focused.maxOf { it.second }
-                                        focused.filter { it.second >= bestIou * 0.35 }.map { it.first }
-                                    }
-                                    scored.isNotEmpty() -> listOf(scored.maxBy { it.second }.first)
-                                    else -> listOf(subjects.maxBy { it.width * it.height })
-                                }
-                            } else {
-                                listOf(subjects.maxBy { it.width * it.height })
+                                scored.isNotEmpty() -> listOf(scored.maxBy { it.second }.first)
+                                else -> listOf(subjects.maxBy { it.width * it.height })
                             }
-
-                            var minX = fw
-                            var minY = fh
-                            var maxX = 0
-                            var maxY = 0
-                            for (s in picked) {
-                                minX = min(minX, s.startX)
-                                minY = min(minY, s.startY)
-                                maxX = max(maxX, s.startX + s.width)
-                                maxY = max(maxY, s.startY + s.height)
-                            }
-                            minX = minX.coerceIn(0, fw - 1)
-                            minY = minY.coerceIn(0, fh - 1)
-                            maxX = maxX.coerceIn(minX + 1, fw)
-                            maxY = maxY.coerceIn(minY + 1, fh)
-
-                            val out = Bitmap.createBitmap(maxX - minX, maxY - minY, Bitmap.Config.ARGB_8888)
-                            val canvas = Canvas(out)
-                            for (s in picked) {
-                                canvas.drawBitmap(
-                                    s.bitmap!!,
-                                    (s.startX - minX).toFloat(),
-                                    (s.startY - minY).toFloat(),
-                                    null,
-                                )
-                            }
-                            cropped = out
-                            cropRect = Rect(minX, minY, maxX, maxY)
-                        } else if (segmentation.foregroundBitmap != null) {
-                            val fg = segmentation.foregroundBitmap!!
-                            val r = targetBox?.let {
-                                val padX = (it.width() * 0.08).toInt()
-                                val padY = (it.height() * 0.08).toInt()
-                                Rect(
-                                    (it.left - padX).coerceIn(0, fw - 1),
-                                    (it.top - padY).coerceIn(0, fh - 1),
-                                    (it.right + padX).coerceIn(1, fw),
-                                    (it.bottom + padY).coerceIn(1, fh),
-                                )
-                            } ?: Rect(0, 0, fw, fh)
-                            if (r.width() > 2 && r.height() > 2) {
-                                cropped = Bitmap.createBitmap(fg, r.left, r.top, r.width(), r.height())
-                                cropRect = r
-                            }
+                        } else {
+                            listOf(subjects.maxBy { it.width * it.height })
                         }
 
-                        if (cropped == null || cropRect == null) {
-                            mainHandler.post { result.success(null) }
-                            return@addOnSuccessListener
+                        var minX = fw
+                        var minY = fh
+                        var maxX = 0
+                        var maxY = 0
+                        for (s in picked) {
+                            minX = min(minX, s.startX)
+                            minY = min(minY, s.startY)
+                            maxX = max(maxX, s.startX + s.width)
+                            maxY = max(maxY, s.startY + s.height)
+                        }
+                        minX = minX.coerceIn(0, fw - 1)
+                        minY = minY.coerceIn(0, fh - 1)
+                        maxX = maxX.coerceIn(minX + 1, fw)
+                        maxY = maxY.coerceIn(minY + 1, fh)
+
+                        val out = Bitmap.createBitmap(maxX - minX, maxY - minY, Bitmap.Config.ARGB_8888)
+                        val canvas = Canvas(out)
+                        for (s in picked) {
+                            canvas.drawBitmap(
+                                s.bitmap!!,
+                                (s.startX - minX).toFloat(),
+                                (s.startY - minY).toFloat(),
+                                null,
+                            )
                         }
 
                         val png = ByteArrayOutputStream()
-                        cropped.compress(Bitmap.CompressFormat.PNG, 90, png)
+                        out.compress(Bitmap.CompressFormat.PNG, 90, png)
                         val payload = mapOf(
                             "png" to png.toByteArray(),
                             "rect" to listOf(
-                                cropRect.left.toDouble() / fw,
-                                cropRect.top.toDouble() / fh,
-                                cropRect.right.toDouble() / fw,
-                                cropRect.bottom.toDouble() / fh,
+                                minX.toDouble() / fw,
+                                minY.toDouble() / fh,
+                                maxX.toDouble() / fw,
+                                maxY.toDouble() / fh,
                             ),
                         )
-                        cropped.recycle()
                         mainHandler.post { result.success(payload) }
                     } catch (_: Throwable) {
                         mainHandler.post { result.success(null) }
-                    } finally {
-                        frame.recycle()
                     }
                 }
-                // Segmentation is polish: the Dart side falls back to a plain crop.
-                .addOnFailureListener(ioExecutor) {
-                    frame.recycle()
-                    mainHandler.post { result.success(null) }
-                }
-        }
+            }
+            // Segmentation is polish: the Dart side falls back to a plain crop.
+            .addOnFailureListener { result.success(null) }
     }
 }
