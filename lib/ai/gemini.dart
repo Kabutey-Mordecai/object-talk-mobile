@@ -1,4 +1,6 @@
 
+import 'dart:async';
+
 import 'package:firebase_ai/firebase_ai.dart';
 import 'package:flutter/foundation.dart';
 
@@ -314,7 +316,7 @@ Speech speechFromAudio(Uint8List bytes, String mimeType) {
 // The first (backend, model) pair that produced audio, with TTL for fallbacks.
 (FirebaseAI, String, DateTime?)? _tts;
 DateTime? _ttsUnavailableUntil;
-const _ttsAttemptTimeout = Duration(seconds: 5);
+const _ttsAttemptTimeout = Duration(milliseconds: 3500);
 const _ttsCooldown = Duration(minutes: 5);
 
 (FirebaseAI, String)? _activeTts() {
@@ -331,7 +333,7 @@ const _ttsCooldown = Duration(minutes: 5);
 /// tags in [text] are performed rather than read.
 Future<Speech> synthesize(String text, Persona persona) async {
   // If cloud TTS recently failed across all models (e.g. free-tier quota), fail
-  // fast so Voice falls back to instant native TTS instead of hanging 10+ s.
+  // fast so Voice falls back to instant pre-warmed device TTS.
   if (_ttsUnavailableUntil != null && DateTime.now().isBefore(_ttsUnavailableUntil!)) {
     throw StateError('Cloud TTS cooling down; using device TTS');
   }
@@ -358,29 +360,44 @@ Future<Speech> synthesize(String text, Persona persona) async {
     try {
       return await run(ai, modelName);
     } catch (e) {
-      // Cached TTS model timed out or rate-limited; clear and re-probe once.
       _tts = null;
       debugPrint('Cached TTS $modelName failed: $e');
     }
   }
 
+  // Race the primary cloud TTS models in parallel with a 3.5s cap instead of
+  // waiting sequentially for 4 models (up to 20s) before device TTS fallback.
+  final ai = FirebaseAI.googleAI();
+  final completer = Completer<(String, Speech)>();
+  var remaining = ttsModels.length;
   final errors = <String>[];
-  for (final ai in _backends) {
-    for (final modelName in ttsModels) {
-      try {
-        final speech = await run(ai, modelName);
-        final isPrimary = modelName == ttsModels.first;
-        _tts = (ai, modelName, isPrimary ? null : DateTime.now().add(_fallbackTtl));
-        _ttsUnavailableUntil = null;
-        debugPrint('TTS using $modelName');
-        return speech;
-      } catch (e) {
+
+  for (final modelName in ttsModels) {
+    run(ai, modelName).then(
+      (speech) {
+        if (!completer.isCompleted) completer.complete((modelName, speech));
+      },
+      onError: (Object e) {
         _noteBackendError(ai, e);
         debugPrint('TTS $modelName unavailable: $e');
         errors.add('$modelName: $e');
-      }
-    }
+        remaining--;
+        if (remaining == 0 && !completer.isCompleted) {
+          completer.completeError(StateError('No TTS model worked. ${errors.join(' | ')}'));
+        }
+      },
+    );
   }
-  _ttsUnavailableUntil = DateTime.now().add(_ttsCooldown);
-  throw StateError('No TTS model worked. ${errors.join(' | ')}');
+
+  try {
+    final (modelName, speech) = await completer.future.timeout(_ttsAttemptTimeout);
+    final isPrimary = modelName == ttsModels.first;
+    _tts = (ai, modelName, isPrimary ? null : DateTime.now().add(_fallbackTtl));
+    _ttsUnavailableUntil = null;
+    debugPrint('TTS using $modelName');
+    return speech;
+  } catch (e) {
+    _ttsUnavailableUntil = DateTime.now().add(_ttsCooldown);
+    rethrow;
+  }
 }

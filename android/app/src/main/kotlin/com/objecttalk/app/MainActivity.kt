@@ -4,6 +4,7 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Rect
+import android.media.AudioAttributes
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -46,6 +47,8 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         // Keep the screen awake during hands-free voice conversations.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Pre-warm Android TextToSpeech so fallback speech starts instantly.
+        ensureTts {}
     }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
@@ -84,7 +87,20 @@ class MainActivity : FlutterActivity() {
         tts = TextToSpeech(applicationContext) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
             if (ttsReady) {
-                tts?.language = Locale.US
+                tts?.setAudioAttributes(
+                    AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_MEDIA)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                        .build(),
+                )
+                val preferred = listOf(Locale.US, Locale.UK, Locale.ENGLISH, Locale.getDefault())
+                for (loc in preferred) {
+                    val res = tts?.isLanguageAvailable(loc) ?: TextToSpeech.LANG_NOT_SUPPORTED
+                    if (res >= TextToSpeech.LANG_AVAILABLE) {
+                        tts?.language = loc
+                        break
+                    }
+                }
                 tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                     override fun onStart(utteranceId: String?) {}
                     override fun onDone(utteranceId: String?) {
