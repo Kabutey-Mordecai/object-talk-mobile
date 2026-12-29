@@ -26,10 +26,29 @@ const _channel = MethodChannel('object_talk/subject');
 Future<Cutout> cutOut(Uint8List frame, Rect? box) async {
   Uint8List? masked;
   try {
-    masked = await _channel.invokeMethod<Uint8List>('lift', {
+    final res = await _channel.invokeMethod<Object?>('lift', {
       'image': frame,
       if (box != null) 'box': [box.top, box.left, box.bottom, box.right],
     });
+    // Fast path (Android): native already tightly cropped and returned {png, rect}.
+    if (res is Map) {
+      final png = res['png'];
+      final r = res['rect'];
+      if (png is Uint8List && r is List && r.length == 4 && r.every((e) => e is num)) {
+        return Cutout(
+          png: png,
+          rect: Rect.fromLTRB(
+            (r[0] as num).toDouble(),
+            (r[1] as num).toDouble(),
+            (r[2] as num).toDouble(),
+            (r[3] as num).toDouble(),
+          ),
+          masked: true,
+        );
+      }
+    } else if (res is Uint8List) {
+      masked = res;
+    }
   } on PlatformException catch (e) {
     debugPrint('Subject lift failed: ${e.message}');
   } on MissingPluginException {

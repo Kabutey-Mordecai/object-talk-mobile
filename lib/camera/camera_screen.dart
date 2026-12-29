@@ -212,13 +212,13 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     }
   }
 
-  /// The AR frame at up to 1280 px (cutout), 768 px (identification) and
-  /// 256 px (kept in the chat history so every turn uploads quickly).
+  /// The AR frame at up to 960 px (cutout — ML Kit internally scales to 512px),
+  /// 768 px (identification) and 256 px (kept in chat history for fast turns).
   static Future<(Uint8List, Uint8List, Uint8List)> _captureFrame(ARSessionManager session) async {
     final shot = await session.snapshot();
     if (shot is! MemoryImage) throw StateError('Snapshot was not in memory');
     final [full, small, chatPhoto] = await Future.wait([
-      _resized(shot.bytes, 1280),
+      _resized(shot.bytes, 960),
       _resized(shot.bytes, 768),
       _resized(shot.bytes, 256),
     ]);
