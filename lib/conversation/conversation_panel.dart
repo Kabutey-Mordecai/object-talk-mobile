@@ -421,6 +421,7 @@ class _PersonaSheet extends StatefulWidget {
 class _PersonaSheetState extends State<_PersonaSheet> {
   late String _voiceName = widget.conversation.persona.voiceName;
   late final _age = TextEditingController(text: widget.conversation.persona.ageEstimate);
+  late final _personality = TextEditingController(text: widget.conversation.persona.personality);
   late final _direction = TextEditingController(text: widget.conversation.persona.voiceDirection);
 
   static const _quickTones = [
@@ -435,6 +436,7 @@ class _PersonaSheetState extends State<_PersonaSheet> {
   @override
   void dispose() {
     _age.dispose();
+    _personality.dispose();
     _direction.dispose();
     super.dispose();
   }
@@ -442,10 +444,12 @@ class _PersonaSheetState extends State<_PersonaSheet> {
   Persona _buildUpdated() {
     final p = widget.conversation.persona;
     final age = _age.text.trim();
+    final personality = _personality.text.trim();
     final direction = _direction.text.trim();
     return p.copyWith(
       voiceName: _voiceName,
       ageEstimate: age.isEmpty ? p.ageEstimate : age,
+      personality: personality.isEmpty ? p.personality : personality,
       voiceDirection: direction.isEmpty ? p.voiceDirection : direction,
     );
   }
@@ -499,6 +503,27 @@ class _PersonaSheetState extends State<_PersonaSheet> {
                 cursorColor: Palette.bone,
                 decoration: InputDecoration(
                   hintText: 'e.g. made in 2022, antique 1950s, brand new',
+                  hintStyle: const TextStyle(color: Palette.muted),
+                  filled: true,
+                  fillColor: Palette.inkRaised,
+                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(14), borderSide: BorderSide.none),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const Text(
+                'Character Behavior & Personality',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Palette.muted),
+              ),
+              const SizedBox(height: 6),
+              TextField(
+                controller: _personality,
+                minLines: 2,
+                maxLines: 4,
+                style: const TextStyle(fontSize: 14, height: 1.35, color: Palette.bone),
+                cursorColor: Palette.bone,
+                decoration: InputDecoration(
+                  hintText: 'How they act, feel, and treat conversations…',
                   hintStyle: const TextStyle(color: Palette.muted),
                   filled: true,
                   fillColor: Palette.inkRaised,
