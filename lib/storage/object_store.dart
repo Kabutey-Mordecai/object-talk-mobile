@@ -1,7 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 import 'dart:ui' show Rect;
 
 import 'package:cloud_firestore/cloud_firestore.dart';
@@ -236,7 +235,7 @@ class ObjectStore {
           File('${dir.path}/chat_photo.png').writeAsBytes(chatPng, flush: true),
         ]);
       }
-      return loadAll();
+      return await loadAll();
     } catch (e) {
       debugPrint('Cloud sync pull skipped: $e');
       return local;
