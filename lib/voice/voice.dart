@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import 'package:audio_session/audio_session.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:speech_to_text/speech_to_text.dart';
 
@@ -46,13 +47,41 @@ class SentenceSplitter {
   }
 }
 
-/// A synthesized line ready to play, with its loudness envelope.
-class _Clip {
-  _Clip(Speech speech)
+/// A synthesized line ready to play: either a Gemini WAV clip with loudness
+/// envelope, or a fallback native on-device TTS item when cloud TTS is unavailable.
+class _QueuedSpeech {
+  _QueuedSpeech.clip(Speech speech)
       : wav = encodeWav(speech.pcm, speech.sampleRate),
-        envelope = loudnessEnvelope(speech.pcm, speech.sampleRate);
-  final Uint8List wav;
+        envelope = loudnessEnvelope(speech.pcm, speech.sampleRate),
+        fallbackText = null,
+        pitch = 1.0,
+        rate = 1.0;
+
+  _QueuedSpeech.fallback(this.fallbackText, {required this.pitch, required this.rate})
+      : wav = null,
+        envelope = const [];
+
+  final Uint8List? wav;
   final List<double> envelope;
+  final String? fallbackText;
+  final double pitch;
+  final double rate;
+}
+
+const _nativeTtsChannel = MethodChannel('object_talk/tts');
+
+/// Derive pitch and speech rate for native TTS fallback from [persona]'s age & direction.
+({double pitch, double rate}) _nativeVoiceParams(Persona persona) {
+  final d = '${persona.voiceDirection} ${persona.ageEstimate} ${persona.voiceName}'.toLowerCase();
+  if (['elderly', 'old', 'seventies', 'eighties', 'sixties', 'gravelly', 'algenib', 'gacrux', 'mature', 'antique']
+      .any(d.contains)) {
+    return (pitch: 0.78, rate: 0.88);
+  }
+  if (['youthful', 'young', 'teens', 'twenties', 'upbeat', 'bright', 'leda', 'puck', 'zephyr', 'fenrir']
+      .any(d.contains)) {
+    return (pitch: 1.12, rate: 1.05);
+  }
+  return (pitch: 0.96, rate: 0.98);
 }
 
 /// Envelope resolution: one loudness value per this many milliseconds.
@@ -118,9 +147,11 @@ abstract interface class Speaker {
 /// before the current one finishes.
 class Voice implements Speaker {
   final _player = AudioPlayer();
-  final _queue = <Future<_Clip?>>[];
+  final _queue = <Future<_QueuedSpeech?>>[];
   List<double> _envelope = const [];
   bool _draining = false;
+  bool _nativeSpeaking = false;
+  DateTime _nativeStart = DateTime.now();
   int _generation = 0;
   int _clipCounter = 0;
   Persona? _persona;
@@ -152,7 +183,12 @@ class Voice implements Speaker {
 
   /// Current loudness 0..1 of what is playing, for animation.
   double get level {
-    if (!speaking.value || _envelope.isEmpty) return 0;
+    if (!speaking.value) return 0;
+    if (_nativeSpeaking) {
+      final t = DateTime.now().difference(_nativeStart).inMilliseconds / 1000.0;
+      return (0.45 + 0.35 * math.sin(t * 11.0).abs()).clamp(0.0, 1.0);
+    }
+    if (_envelope.isEmpty) return 0;
     final i = _player.position.inMilliseconds ~/ envelopeStepMs;
     return i < _envelope.length ? _envelope[i] : 0;
   }
@@ -161,14 +197,17 @@ class Voice implements Speaker {
   void enqueue(String line) {
     final persona = _persona;
     final text = speechText(line);
+    final plain = displayText(line).trim();
     if (persona == null || text.isEmpty) return;
-    _queue.add(synthesize(text, persona).then<_Clip?>(
-      _Clip.new,
+    _queue.add(synthesize(text, persona).then<_QueuedSpeech?>(
+      _QueuedSpeech.clip,
       onError: (Object e) {
-        // Voice sits on top of the transcript; a failed line is skipped.
-        debugPrint('TTS failed: $e');
-        problem.value = 'Voice playback is temporarily unavailable.';
-        return null;
+        // Cloud Gemini TTS unavailable (e.g. free-tier quota): fall back to
+        // on-device native TTS so the character ALWAYS speaks out loud.
+        debugPrint('Gemini TTS failed, falling back to device TTS: $e');
+        if (plain.isEmpty) return null;
+        final params = _nativeVoiceParams(persona);
+        return _QueuedSpeech.fallback(plain, pitch: params.pitch, rate: params.rate);
       },
     ));
     if (!_draining) _drain(_generation);
@@ -178,20 +217,39 @@ class Voice implements Speaker {
     _draining = true;
     try {
       while (_queue.isNotEmpty && generation == _generation) {
-        final clip = await _queue.removeAt(0);
-        if (clip == null || generation != _generation) continue;
-        // A short-lived file: the most reliable source on both platforms.
-        final file = File('${Directory.systemTemp.path}/object_talk_${generation}_${_clipCounter++}.wav');
-        await file.writeAsBytes(clip.wav, flush: true);
-        try {
-          // Re-activate the audio session in case SpeechInput released it.
-          await (await AudioSession.instance).setActive(true);
-          _envelope = clip.envelope;
-          await _player.setFilePath(file.path);
-          speaking.value = true;
-          await _player.play(); // completes when the clip ends or is stopped
-        } finally {
-          unawaited(file.delete().then((_) {}, onError: (_) {}));
+        final item = await _queue.removeAt(0);
+        if (item == null || generation != _generation) continue;
+        // Re-activate the audio session in case SpeechInput released it.
+        await (await AudioSession.instance).setActive(true);
+        if (item.wav != null) {
+          // A short-lived file: the most reliable source on both platforms.
+          final file = File('${Directory.systemTemp.path}/object_talk_${generation}_${_clipCounter++}.wav');
+          await file.writeAsBytes(item.wav!, flush: true);
+          try {
+            _nativeSpeaking = false;
+            _envelope = item.envelope;
+            await _player.setFilePath(file.path);
+            speaking.value = true;
+            await _player.play(); // completes when the clip ends or is stopped
+          } finally {
+            unawaited(file.delete().then((_) {}, onError: (_) {}));
+          }
+        } else if (item.fallbackText != null) {
+          try {
+            _envelope = const [];
+            _nativeSpeaking = true;
+            _nativeStart = DateTime.now();
+            speaking.value = true;
+            await _nativeTtsChannel.invokeMethod<bool>('speak', {
+              'text': item.fallbackText,
+              'pitch': item.pitch,
+              'rate': item.rate,
+            });
+          } on MissingPluginException {
+            debugPrint('Native TTS fallback unavailable on this platform');
+          } finally {
+            _nativeSpeaking = false;
+          }
         }
       }
     } catch (e) {
@@ -199,6 +257,7 @@ class Voice implements Speaker {
     } finally {
       if (generation == _generation) {
         _draining = false;
+        _nativeSpeaking = false;
         speaking.value = false;
       }
     }
@@ -209,8 +268,14 @@ class Voice implements Speaker {
     _generation++;
     _queue.clear();
     _draining = false;
+    _nativeSpeaking = false;
     speaking.value = false;
     await _player.stop();
+    try {
+      await _nativeTtsChannel.invokeMethod<void>('stop');
+    } on MissingPluginException {
+      // Non-Android / test environment.
+    }
   }
 
   Future<void> dispose() async {
@@ -251,6 +316,13 @@ class SpeechInput {
         );
     if (!_ready) return false;
 
+    // Ensure any previous Android SpeechRecognizer session is fully stopped
+    // before starting a new turn, otherwise listen() silently no-ops.
+    if (_stt.isListening) {
+      await _stt.stop();
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    }
+
     // Hand the audio session over cleanly: the voice player may still hold it
     // in playback mode, which leaves the recognizer with a silent mic.
     try {
@@ -262,10 +334,12 @@ class SpeechInput {
     transcript.value = '';
     problem.value = null;
     _peakLevel = double.negativeInfinity;
+    var delivered = false;
     await _stt.listen(
       onResult: (r) {
         transcript.value = r.recognizedWords;
-        if (r.finalResult) {
+        if (r.finalResult && !delivered) {
+          delivered = true;
           listening.value = false;
           final text = r.recognizedWords.trim();
           transcript.value = '';

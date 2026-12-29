@@ -45,6 +45,8 @@ class _ConversationPanelState extends State<ConversationPanel> {
   bool _expanded = false;
   bool _handsFree = true;
   bool _wasSpeaking = false;
+  bool _wasStreaming = false;
+  int _autoListenToken = 0;
 
   Conversation get _c => widget.conversation;
 
@@ -52,20 +54,43 @@ class _ConversationPanelState extends State<ConversationPanel> {
   void initState() {
     super.initState();
     _wasSpeaking = widget.speaking.value;
+    _wasStreaming = _c.isStreaming;
+    _c.addListener(_onConversationChanged);
     widget.speaking.addListener(_onSpeakingChanged);
     widget.voiceProblem?.addListener(_showVoiceProblem);
     _speech.problem.addListener(_showSpeechProblem);
+  }
+
+  void _scheduleAutoListen({Duration delay = const Duration(milliseconds: 450)}) {
+    if (!_handsFree || !mounted) return;
+    final token = ++_autoListenToken;
+    Future<void>.delayed(delay, () {
+      if (!mounted || token != _autoListenToken || !_handsFree) return;
+      if (widget.speaking.value || _c.isStreaming || _speech.listening.value || _input.text.isNotEmpty) return;
+      _startListening(quiet: true);
+    });
+  }
+
+  void _onConversationChanged() {
+    final nowStreaming = _c.isStreaming;
+    final justFinishedStreaming = _wasStreaming && !nowStreaming;
+    _wasStreaming = nowStreaming;
+    // Fallback trigger: if reply finished streaming and TTS never started
+    // speaking within 2.5 s, still re-open the mic for the next turn.
+    if (justFinishedStreaming && !widget.speaking.value) {
+      _scheduleAutoListen(delay: const Duration(milliseconds: 2500));
+    }
   }
 
   void _onSpeakingChanged() {
     final nowSpeaking = widget.speaking.value;
     final justFinished = _wasSpeaking && !nowSpeaking;
     _wasSpeaking = nowSpeaking;
-    if (justFinished && _handsFree && mounted && !_c.isStreaming && !_speech.listening.value && _input.text.isEmpty) {
-      Future<void>.delayed(const Duration(milliseconds: 350), () {
-        if (!mounted || !_handsFree || widget.speaking.value || _c.isStreaming || _speech.listening.value) return;
-        _startListening(quiet: true);
-      });
+    if (nowSpeaking) {
+      // Cancel any pending fallback timer while the object is actively talking.
+      _autoListenToken++;
+    } else if (justFinished) {
+      _scheduleAutoListen(delay: const Duration(milliseconds: 450));
     }
   }
 
@@ -87,6 +112,8 @@ class _ConversationPanelState extends State<ConversationPanel> {
 
   @override
   void dispose() {
+    _autoListenToken++;
+    _c.removeListener(_onConversationChanged);
     widget.speaking.removeListener(_onSpeakingChanged);
     widget.voiceProblem?.removeListener(_showVoiceProblem);
     _speech.problem.removeListener(_showSpeechProblem);
