@@ -75,8 +75,9 @@ class KhayaTts {
         .trim();
   }
 
-  /// Synthesizes [text] in authentic West African Pidgin (`pcm`) via Khaya AI.
-  /// Returns 16-bit mono PCM [Speech] ready for playback & loudness envelope.
+  /// Synthesizes [text] in Ghanaian languages (Twi, Ga, Ewe, Dagbani, Fante) or
+  /// Pidgin (`pcm`) via Khaya AI. Returns 16-bit mono PCM [Speech] ready for
+  /// playback & loudness envelope.
   static Future<Speech> synthesize(String text, Persona persona) async {
     if (!isConfigured) throw StateError('KHAYA_API_KEY not configured');
     if (_creditsExhausted) throw StateError('Khaya AI monthly credits exhausted');
@@ -84,6 +85,7 @@ class KhayaTts {
       throw StateError('Khaya AI rate-limited briefly');
     }
 
+    final lang = persona.speakStyle.khayaLanguageCode ?? 'pcm';
     final cleaned = _cleanForKhaya(text);
     if (cleaned.isEmpty) throw StateError('Empty text for Khaya TTS');
 
@@ -97,7 +99,7 @@ class KhayaTts {
         ..set(HttpHeaders.contentTypeHeader, 'application/json');
       req.add(utf8.encode(jsonEncode({
         'text': cleaned,
-        'language': 'pcm',
+        'language': lang,
         'speaker_id': speakerId,
         'format': 'wav',
       })));
@@ -114,7 +116,7 @@ class KhayaTts {
       if (resp.statusCode != 200 || bytes.length < 44) {
         throw StateError('Khaya AI HTTP ${resp.statusCode} (${bytes.length} bytes)');
       }
-      debugPrint('timing khaya tts ($speakerId): ${clock.elapsedMilliseconds} ms for ${text.length} chars');
+      debugPrint('timing khaya tts ($lang/$speakerId): ${clock.elapsedMilliseconds} ms for ${text.length} chars');
       return speechFromAudio(bytes, 'audio/wav');
     } finally {
       client.close(force: true);

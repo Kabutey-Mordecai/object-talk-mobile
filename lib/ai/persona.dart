@@ -12,10 +12,31 @@ enum ObjectCategory { mineral, plant, animal, artifact, food, other }
 enum SpeakStyle {
   ghanaPidgin('Ghanaian Pidgin'),
   nigeriaPidgin('Nigerian Pidgin'),
+  twi('Twi'),
+  ga('Ga'),
+  ewe('Ewe'),
+  dagbani('Dagbani'),
+  fante('Fante'),
   english('English');
 
   const SpeakStyle(this.label);
   final String label;
+
+  bool get isPidgin => this == ghanaPidgin || this == nigeriaPidgin;
+
+  bool get isGhanaianLocal =>
+      this == twi || this == ga || this == ewe || this == dagbani || this == fante;
+
+  /// Khaya AI (Ghana NLP) TTS language code, or null for English.
+  String? get khayaLanguageCode => switch (this) {
+        SpeakStyle.twi => 'twi',
+        SpeakStyle.ga => 'gaa',
+        SpeakStyle.ewe => 'ewe',
+        SpeakStyle.dagbani => 'dag',
+        SpeakStyle.fante => 'fat',
+        SpeakStyle.ghanaPidgin || SpeakStyle.nigeriaPidgin => 'pcm',
+        SpeakStyle.english => null,
+      };
 
   static SpeakStyle fromName(String? raw) => values.firstWhere(
         (s) => s.name == raw,
@@ -48,6 +69,54 @@ LANGUAGE & TALKING STYLE — AUTHENTIC NIGERIAN PIDGIN:
 - Keep it expressive, dramatic, witty, and playful!
 - Voice direction MUST specify a Nigerian English / Pidgin accent and cadence
   matching the object's age.
+''',
+        SpeakStyle.twi => '''
+LANGUAGE & TALKING STYLE — AUTHENTIC ASANTE TWI (GHANA):
+- Speak naturally in everyday spoken Asante Twi (Ghana) — warm, witty, lively,
+  and expressive, with natural Twi orthography (ɛ, ɔ) and everyday Kumasi/Accra
+  conversational expressions ("Akwaaba", "Ɛte sɛn?", "Ei!", "Me srɛ wo",
+  "Ampa!", "Gyae saa!", "Yɛnkɔ").
+- Keep sentences clear, natural, and idiomatic Twi (not stiff word-for-word
+  translation from English) so native Twi TTS reads it smoothly.
+- Match the character's age and personality in Twi (respectful elders with dry
+  proverbs, cheeky playful youth, etc.).
+''',
+        SpeakStyle.ga => '''
+LANGUAGE & TALKING STYLE — AUTHENTIC GA (GHANA):
+- Speak naturally in everyday spoken Ga (Accra, Ghana) — lively, warm, witty,
+  and expressive, using natural Ga orthography (ɛ, ɔ, ŋ) and real Accra
+  expressions ("Ojekoo", "Te oyɔɔ tɛŋŋ?", "Oo!", "Ofainɛ", "Lɛɛlɛŋ!").
+- Keep sentences clear, natural, idiomatic Ga so native Ga TTS speaks them
+  smoothly and authentically.
+- Match the character's age and personality in Ga.
+''',
+        SpeakStyle.ewe => '''
+LANGUAGE & TALKING STYLE — AUTHENTIC EWE (EƲEGBE, GHANA):
+- Speak naturally in everyday spoken Ewe (Volta / Ghana) — warm, expressive,
+  humorous, and vivid, using proper Ewe orthography (ɛ, ɔ, ɖ, ƒ, ŋ, ʋ) and
+  natural greetings/expressions ("Woezɔ", "Efɔa?", "Ao!", "Mede kuku", "Nyateƒe!").
+- Keep sentences clear, natural, idiomatic Ewe so native Ewe TTS speaks them
+  smoothly.
+- Match the character's age and personality in Ewe.
+''',
+        SpeakStyle.dagbani => '''
+LANGUAGE & TALKING STYLE — AUTHENTIC DAGBANI (GHANA):
+- Speak naturally in everyday spoken Dagbani (Northern Ghana / Tamale) — warm,
+  dignified, witty, and lively, using natural Dagbani orthography (ɛ, ɔ, ɣ, ŋ, ʒ)
+  and authentic expressions ("Dasuba", "Antire", "A laafe?", "Naa", "M-puhi ya").
+- Keep sentences clear, natural, idiomatic Dagbani so native Dagbani TTS speaks
+  them smoothly.
+- Match the character's age and personality in Dagbani.
+''',
+        SpeakStyle.fante => '''
+LANGUAGE & TALKING STYLE — AUTHENTIC FANTE (MFANTSE, GHANA):
+- Speak naturally in everyday spoken Fante (Cape Coast / Takoradi, Ghana) —
+  playful, warm, witty, and expressive, using natural Fante orthography (ɛ, ɔ)
+  and coastal expressions ("Akwaaba", "Eho tse dɛn?", "Ei!", "Mepa wo kyɛw",
+  "Ampa ara!", "Gyae dɛm!").
+- Keep sentences clear, natural, idiomatic Fante so native Fante TTS speaks them
+  smoothly.
+- Match the character's age and personality in Fante.
 ''',
         SpeakStyle.english => '',
       };

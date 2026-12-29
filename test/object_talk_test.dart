@@ -462,4 +462,23 @@ void main() {
       contains(YarnTts.voiceForPersona(base.copyWith(voiceName: 'Kore', voiceDirection: 'elderly warm'))),
     );
   });
+
+  test('Ghanaian local SpeakStyles map to verified Khaya AI codes and round-trip JSON', () {
+    const expected = {
+      SpeakStyle.twi: 'twi',
+      SpeakStyle.ga: 'gaa',
+      SpeakStyle.ewe: 'ewe',
+      SpeakStyle.dagbani: 'dag',
+      SpeakStyle.fante: 'fat',
+    };
+    for (final entry in expected.entries) {
+      final style = entry.key;
+      expect(style.isGhanaianLocal, isTrue);
+      expect(style.isPidgin, isFalse);
+      expect(style.khayaLanguageCode, entry.value);
+      expect(style.promptGuidance, isNotEmpty);
+      final p = parsePersona(_caseJson, speakStyle: style);
+      expect(Persona.fromJson(p.toJson()).speakStyle, style);
+    }
+  });
 }

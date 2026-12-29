@@ -85,7 +85,7 @@ const _nativeTtsChannel = MethodChannel('object_talk/tts');
 /// Ghanaian/Nigerian Pidgin words aren't mangled by a US/UK offline voice.
 @visibleForTesting
 String pidginForDeviceTts(String text, SpeakStyle style) {
-  if (style == SpeakStyle.english) return text;
+  if (!style.isPidgin) return text;
   const replacements = <String, String>{
     'chale': 'charlie',
     'charley': 'charlie',
@@ -243,14 +243,20 @@ class Voice implements Speaker {
   }
 
   /// Synthesizes speech using the best available voice engine:
-  /// 1. For Ghanaian/Nigerian Pidgin: YarnGPT (13 expressive West African voices) first.
-  /// 2. Cloud Gemini TTS (primary for English; backup #1 for Pidgin).
-  /// 3. Khaya AI (Ghana NLP backup #2 for Pidgin).
-  /// 4. Pre-warmed Android/iOS HD neural TTS fallback so the object always speaks.
+  /// - Ghanaian local languages (Twi, Ga, Ewe, Dagbani, Fante): Khaya AI first -> Gemini -> Android HD TTS.
+  /// - Ghanaian/Nigerian Pidgin: YarnGPT first -> Gemini -> Khaya AI -> Android HD TTS.
+  /// - English: Gemini TTS first -> Android HD TTS.
   Future<_QueuedSpeech?> _synthesizeBest(String text, String plain, Persona persona) async {
-    final isPidgin = persona.speakStyle == SpeakStyle.ghanaPidgin ||
-        persona.speakStyle == SpeakStyle.nigeriaPidgin;
-    if (isPidgin && YarnTts.isConfigured && plain.isNotEmpty) {
+    final style = persona.speakStyle;
+    if (style.isGhanaianLocal && KhayaTts.isConfigured && plain.isNotEmpty) {
+      try {
+        final speech = await KhayaTts.synthesize(plain, persona);
+        return _QueuedSpeech.clip(speech);
+      } catch (e) {
+        debugPrint('Khaya ${style.label} TTS unavailable, falling back: $e');
+      }
+    }
+    if (style.isPidgin && YarnTts.isConfigured && plain.isNotEmpty) {
       try {
         final speech = await YarnTts.synthesize(plain, persona);
         return _QueuedSpeech.clip(speech);
@@ -264,7 +270,7 @@ class Voice implements Speaker {
     } catch (e) {
       debugPrint('Gemini TTS failed, trying backup: $e');
     }
-    if (isPidgin && KhayaTts.isConfigured && plain.isNotEmpty) {
+    if (style.isPidgin && KhayaTts.isConfigured && plain.isNotEmpty) {
       try {
         final speech = await KhayaTts.synthesize(plain, persona);
         return _QueuedSpeech.clip(speech);
@@ -274,13 +280,13 @@ class Voice implements Speaker {
     }
     if (plain.isEmpty) return null;
     final params = _nativeVoiceParams(persona);
-    final spoken = pidginForDeviceTts(plain, persona.speakStyle);
+    final spoken = pidginForDeviceTts(plain, style);
     return _QueuedSpeech.fallback(
       spoken,
       pitch: params.pitch,
       rate: params.rate,
       voiceKey: persona.voiceName,
-      style: persona.speakStyle.name,
+      style: style.name,
     );
   }
 
