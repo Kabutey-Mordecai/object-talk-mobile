@@ -22,6 +22,7 @@ dependencies:
   flutter_thinking_orbs: ^0.1.0
   google_sign_in: ^7.2.0
   just_audio: ^0.10.6
+  path_provider: ^2.1.5
   sensors_plus: ^7.1.0
   speech_to_text: ^7.5.0
 dev_dependencies:

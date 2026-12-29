@@ -108,24 +108,57 @@ Future<Persona> identifyObject(Uint8List image, {required String mimeType}) asyn
 /// One persona conversation. The [ChatSession] holds the history, opening with
 /// the photo so the object can talk about what it actually looks like.
 class PersonaChat {
-  PersonaChat(Persona persona, {required Uint8List photo, required String mimeType})
-      : _photo = photo,
+  PersonaChat(
+    Persona persona, {
+    required Uint8List photo,
+    required String mimeType,
+    List<({bool fromUser, String text})> priorMessages = const [],
+    String? extraSystemContext,
+  })  : _photo = photo,
         _mimeType = mimeType,
         _persona = persona,
-        _session = _createSession(persona, photo: photo, mimeType: mimeType);
+        _extraSystemContext = extraSystemContext,
+        _session = _createSession(
+          persona,
+          photo: photo,
+          mimeType: mimeType,
+          extraSystemContext: extraSystemContext,
+          priorTurns: _toContentTurns(priorMessages),
+        );
 
   final Uint8List _photo;
   final String _mimeType;
+  final String? _extraSystemContext;
   Persona _persona;
   ChatSession _session;
+
+  static List<Content> _toContentTurns(List<({bool fromUser, String text})> messages) {
+    // Skip the opening greeting (already seeded as the first model turn) and
+    // keep strictly alternating user -> model pairs so Gemini accepts history.
+    final out = <Content>[];
+    var expectUser = true;
+    for (final m in messages) {
+      if (m.text.trim().isEmpty) continue;
+      if (m.fromUser != expectUser) continue;
+      out.add(m.fromUser ? Content.text(m.text) : Content.model([TextPart(m.text)]));
+      expectUser = !expectUser;
+    }
+    // History passed to startChat should end on a model turn.
+    if (out.isNotEmpty && !expectUser) out.removeLast();
+    return out;
+  }
 
   static ChatSession _createSession(
     Persona persona, {
     required Uint8List photo,
     required String mimeType,
+    String? extraSystemContext,
     List<Content>? priorTurns,
   }) {
     final (ai, modelName) = _chatBackend ?? (FirebaseAI.googleAI(), chatModels.first);
+    final instruction = extraSystemContext == null
+        ? persona.systemPrompt
+        : '${persona.systemPrompt}\n\n$extraSystemContext';
     return ai
         .generativeModel(
           model: modelName,
@@ -134,7 +167,7 @@ class PersonaChat {
             maxOutputTokens: 600,
             thinkingConfig: _thinkingFor(modelName),
           ),
-          systemInstruction: Content.system(persona.systemPrompt),
+          systemInstruction: Content.system(instruction),
         )
         .startChat(history: [
       // History must open with a user turn and alternate.
@@ -155,7 +188,13 @@ class PersonaChat {
     if (!promptChanged) return;
     final history = _session.history.toList();
     final priorTurns = history.length > 2 ? history.sublist(2) : const <Content>[];
-    _session = _createSession(updated, photo: _photo, mimeType: _mimeType, priorTurns: priorTurns);
+    _session = _createSession(
+      updated,
+      photo: _photo,
+      mimeType: _mimeType,
+      extraSystemContext: _extraSystemContext,
+      priorTurns: priorTurns,
+    );
   }
 
   /// Streams reply text chunks for [message].

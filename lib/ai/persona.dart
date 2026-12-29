@@ -132,6 +132,52 @@ class Persona {
         box: box,
       );
 
+  Map<String, dynamic> toJson() => {
+        'identifiedAs': identifiedAs,
+        'category': category.name,
+        'description': description,
+        'characterName': characterName,
+        'personality': personality,
+        'speechHabits': speechHabits,
+        'voiceName': voiceName,
+        'voiceDirection': voiceDirection,
+        'ageEstimate': ageEstimate,
+        'origin': origin,
+        'facts': facts,
+        'observations': observations,
+        'greeting': greeting,
+        if (box != null) 'box': [box!.top, box!.left, box!.bottom, box!.right],
+      };
+
+  factory Persona.fromJson(Map<String, dynamic> j) {
+    final b = j['box'];
+    Rect? rect;
+    if (b is List && b.length == 4 && b.every((e) => e is num)) {
+      rect = Rect.fromLTRB(
+        (b[1] as num).toDouble(),
+        (b[0] as num).toDouble(),
+        (b[3] as num).toDouble(),
+        (b[2] as num).toDouble(),
+      );
+    }
+    return Persona(
+      identifiedAs: (j['identifiedAs'] as String?) ?? 'Object',
+      category: categoryFrom(j['category'] as String?),
+      description: (j['description'] as String?) ?? '',
+      characterName: (j['characterName'] as String?) ?? 'Object',
+      personality: (j['personality'] as String?) ?? '',
+      speechHabits: (j['speechHabits'] as String?) ?? '',
+      voiceName: (j['voiceName'] as String?) ?? 'Sulafat',
+      voiceDirection: (j['voiceDirection'] as String?) ?? 'relaxed, warm, conversational',
+      ageEstimate: (j['ageEstimate'] as String?) ?? 'some time ago',
+      origin: (j['origin'] as String?) ?? 'a place I still remember',
+      facts: _strings(j['facts']),
+      observations: _strings(j['observations']),
+      greeting: (j['greeting'] as String?) ?? '',
+      box: rect,
+    );
+  }
+
   /// The chat system instruction: who the object is, how a person like that
   /// talks, and the hard rule that it only talks about itself.
   String get systemPrompt {

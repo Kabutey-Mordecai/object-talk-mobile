@@ -23,9 +23,13 @@ class Conversation extends ChangeNotifier {
     this.speaker, {
     required Stream<String> Function(String message) reply,
     this.onPersonaChanged,
+    this.onSavedStateChanged,
+    List<Message>? initialMessages,
   })  : _persona = persona,
         _reply = reply, // ignore: prefer_initializing_formals (public name reads better)
-        messages = [Message(fromUser: false, text: displayText(persona.greeting))];
+        messages = initialMessages != null && initialMessages.isNotEmpty
+            ? initialMessages
+            : [Message(fromUser: false, text: displayText(persona.greeting))];
 
   Persona _persona;
   Persona get persona => _persona;
@@ -33,6 +37,7 @@ class Conversation extends ChangeNotifier {
   final Speaker speaker;
   final Stream<String> Function(String message) _reply;
   final void Function(Persona updated)? onPersonaChanged;
+  final void Function()? onSavedStateChanged;
   final List<Message> messages;
   final _splitter = SentenceSplitter();
   StreamSubscription<String>? _stream;
@@ -44,6 +49,7 @@ class Conversation extends ChangeNotifier {
   void updatePersona(Persona updated) {
     _persona = updated;
     onPersonaChanged?.call(updated);
+    onSavedStateChanged?.call();
     _notify();
   }
 
@@ -78,6 +84,7 @@ class Conversation extends ChangeNotifier {
         if (!spokeFirst && rest.isNotEmpty) speaker.enqueue(rest.removeAt(0));
         if (rest.isNotEmpty) speaker.enqueue(rest.join(' '));
       }
+      onSavedStateChanged?.call();
       _notify();
     }
 

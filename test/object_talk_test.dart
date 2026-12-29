@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:math' as math;
 import 'dart:typed_data';
 import 'dart:ui';
@@ -7,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:object_talk/ai/gemini.dart';
 import 'package:object_talk/ai/persona.dart';
 import 'package:object_talk/conversation/conversation.dart';
+import 'package:object_talk/storage/object_store.dart';
 import 'package:object_talk/vision/cutout.dart';
 import 'package:object_talk/voice/voice.dart';
 
@@ -323,6 +325,45 @@ void main() {
 
       expect(ttsPromptForModel('gemini-3.8-flash-tts', 'Hello there.', persona), 'Hello there.');
       expect(ttsPromptForModel('gemini-3.8-flash-lite-tts', 'Hello there.', persona), 'Hello there.');
+    });
+  });
+
+  group('ObjectStore', () {
+    test('saves, reloads, updates messages, and deletes a scanned object', () async {
+      final tmp = await Directory.systemTemp.createTemp('object_talk_store_test');
+      addTearDown(() => tmp.delete(recursive: true));
+      final store = ObjectStore(root: tmp);
+      final persona = parsePersona(_caseJson);
+      final obj = SavedObject(
+        id: 'obj_1',
+        persona: persona,
+        cutout: Cutout(png: Uint8List.fromList([1, 2, 3]), rect: const Rect.fromLTRB(0.1, 0.2, 0.8, 0.9), masked: true),
+        frame: Uint8List.fromList([4, 5, 6]),
+        chatPhoto: Uint8List.fromList([7, 8, 9]),
+        turns: const [SavedTurn(fromUser: false, text: 'Hello!')],
+        updatedAt: DateTime(2026, 12, 29),
+      );
+
+      await store.save(obj);
+      final loaded = await store.loadAll();
+      expect(loaded, hasLength(1));
+      expect(loaded.single.persona.characterName, 'Dot');
+      expect(loaded.single.persona.box, persona.box);
+      expect(loaded.single.cutout.masked, isTrue);
+      expect(loaded.single.turns.single.text, 'Hello!');
+
+      await store.updateMeta('obj_1', persona.copyWith(voiceName: 'Algenib'), [
+        Message(fromUser: false, text: 'Hello!'),
+        Message(fromUser: true, text: 'How are you?'),
+        Message(fromUser: false, text: 'Hanging in there.'),
+      ]);
+      final reloaded = (await store.loadAll()).single;
+      expect(reloaded.persona.voiceName, 'Algenib');
+      expect(reloaded.turns, hasLength(3));
+      expect(reloaded.turns.last.text, 'Hanging in there.');
+
+      await store.delete('obj_1');
+      expect(await store.loadAll(), isEmpty);
     });
   });
 }
