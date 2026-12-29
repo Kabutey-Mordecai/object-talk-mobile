@@ -13,8 +13,32 @@ import '../ui/quote_card.dart';
 import '../ui/theme.dart';
 import '../vision/cutout.dart';
 import '../voice/khaya_tts.dart';
+import '../voice/sfx.dart';
 import '../voice/voice.dart';
 import '../voice/yarn_tts.dart';
+
+/// Relationship storyline chosen before starting a Group Chat.
+enum SquadVibe {
+  rivals('⚔️ Rivals'),
+  besties('🤝 Besties'),
+  bossAndRebels('👑 Boss & Rebels'),
+  whodunit('🕵️ Whodunit');
+
+  const SquadVibe(this.label);
+  final String label;
+
+  String directiveFor(int selfIndex, String bossName) => switch (this) {
+        SquadVibe.rivals =>
+          'SQUAD RELATIONSHIP — BITTER RIVALS: Everyone thinks they are the true star of this house. Throw cheeky shade, brag about yourself, and playfully roast the others!',
+        SquadVibe.besties =>
+          'SQUAD RELATIONSHIP — CHAOTIC BESTIES: You are loud, hilarious best friends who gossip, hype each other up, joke about the human, and laugh together!',
+        SquadVibe.bossAndRebels => selfIndex == 0
+            ? 'SQUAD RELATIONSHIP — YOU ARE THE ARROGANT HOUSE BOSS: Act like you own this house and boss everyone else around hilariously!'
+            : 'SQUAD RELATIONSHIP — REBELS VS THE BOSS: $bossName thinks they are the boss of the house — team up with the others to playfully roast and rebel against $bossName!',
+        SquadVibe.whodunit =>
+          'SQUAD RELATIONSHIP — HOUSE WHODUNIT MYSTERY: Something valuable just went missing in the house! Act suspicious, defend your alibi, and hilariously accuse another object of being the culprit!',
+      };
+}
 
 enum _SpiceLevel {
   chill('😌 Chill', 'Keep it warm, friendly, and lighthearted with gentle teasing.'),
@@ -48,9 +72,14 @@ class _FloatingReaction {
 /// form alliances, roast each other, react to live crowd emojis, survive plot
 /// twists, and compete for the MVP crown.
 class MeetScreen extends StatefulWidget {
-  const MeetScreen({super.key, required this.participants});
+  const MeetScreen({
+    super.key,
+    required this.participants,
+    this.vibe = SquadVibe.rivals,
+  });
 
   final List<SavedObject> participants;
+  final SquadVibe vibe;
 
   @override
   State<MeetScreen> createState() => _MeetScreenState();
@@ -60,11 +89,13 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
   static const _maxAutoTurns = 12;
 
   final _voice = Voice();
+  final _sfx = SfxPlayer();
   final _speech = SpeechInput();
   final _nudgeController = TextEditingController();
   final _turns = <_GroupTurn>[];
   final _floatingReactions = <_FloatingReaction>[];
   final _rng = math.Random();
+  bool _sfxMuted = false;
 
   late final List<Persona> _personas = widget.participants.map((p) => p.persona).toList();
   late final List<String> _yarnVoices = YarnTts.assignUniqueVoices(_personas);
@@ -152,12 +183,12 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
     ),
   ];
 
-  static const _crowdReactions = <({String emoji, String hint})>[
-    (emoji: '😂', hint: 'The human is laughing out loud 😂 at that — double down on the comedy!'),
-    (emoji: '🔥', hint: 'The human dropped 🔥 fire — react like that roast just burned!'),
-    (emoji: '💀', hint: 'The human is dead laughing 💀 — act shocked or brag about your comeback!'),
-    (emoji: '😱', hint: 'The human gasped 😱 — lean into the drama!'),
-    (emoji: '👏', hint: 'The human clapped 👏 — soak up the hype or get playfully jealous!'),
+  static const _crowdReactions = <({String emoji, String hint, SfxType sfx})>[
+    (emoji: '😂', hint: 'The human is laughing out loud 😂 at that — double down on the comedy!', sfx: SfxType.pop),
+    (emoji: '🔥', hint: 'The human dropped 🔥 fire — react like that roast just burned!', sfx: SfxType.fire),
+    (emoji: '💀', hint: 'The human is dead laughing 💀 — act shocked or brag about your comeback!', sfx: SfxType.drop),
+    (emoji: '😱', hint: 'The human gasped 😱 — lean into the drama!', sfx: SfxType.gasp),
+    (emoji: '👏', hint: 'The human clapped 👏 — soak up the hype or get playfully jealous!', sfx: SfxType.pop),
   ];
 
   String _groupContext(int selfIndex) {
@@ -167,9 +198,11 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
       final p = _personas[i];
       others.add('${p.characterName} (${p.identifiedAs}: ${p.description})');
     }
+    final vibeLine = widget.vibe.directiveFor(selfIndex, _personas.first.characterName);
     return '''
 SPECIAL MOMENT — GROUP CHAT WITH OTHER OBJECTS IN THE ROOM:
 You are hanging out live with ${others.join('; ')}.
+$vibeLine
 Treat this like a lively, hilarious group of friends / friendly rivals bantering in real life:
 - React directly to what the others in the room just said — form cheeky alliances, playfully ragebait or roast someone by name, defend yourself, or jump in with a hot take.
 - Keep it witty, warm, and genuinely funny (2 to 3 punchy spoken sentences, plain spoken text, no markdown, no name prefix).
@@ -183,6 +216,7 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
     _ticker.dispose();
     _stageTick.dispose();
     _speech.dispose();
+    _sfx.dispose();
     _voice.dispose();
     _nudgeController.dispose();
     super.dispose();
@@ -330,6 +364,7 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
 
   void _crownMvp(int index) {
     HapticFeedback.heavyImpact();
+    unawaited(_sfx.play(SfxType.fanfare));
     final winner = _personas[index].characterName;
     for (var k = 0; k < 4; k++) {
       _floatingReactions.add(_FloatingReaction(
@@ -351,8 +386,9 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
     if (!_generating) unawaited(_runNextTurn());
   }
 
-  void _triggerReaction(String emoji, String hint) {
+  void _triggerReaction(String emoji, String hint, SfxType sfx) {
     HapticFeedback.lightImpact();
+    unawaited(_sfx.play(sfx));
     for (var k = 0; k < 3; k++) {
       _floatingReactions.add(_FloatingReaction(
         emoji: emoji,
@@ -370,6 +406,7 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
       _lastTwistIndex = idx;
       final twist = _plotTwists[idx];
       HapticFeedback.mediumImpact();
+      unawaited(_sfx.play(SfxType.boom));
       for (var k = 0; k < 3; k++) {
         _floatingReactions.add(_FloatingReaction(
           emoji: '🎲',
@@ -397,7 +434,36 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
     _triggerReaction(
       _spice == _SpiceLevel.chaotic ? '🔥' : (_spice == _SpiceLevel.spicy ? '🌶️' : '😌'),
       'The human switched the room energy to ${_spice.label}!',
+      _spice == _SpiceLevel.chaotic ? SfxType.fire : SfxType.pop,
     );
+  }
+
+  void _toggleSfx() {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _sfxMuted = !_sfxMuted;
+      _sfx.muted = _sfxMuted;
+    });
+  }
+
+  Future<void> _shareGroupCard() async {
+    final objectTurns = _turns
+        .where((t) => t.speakerIndex >= 0 && !t.streaming && t.text.trim().isNotEmpty)
+        .map((t) => (speakerIndex: t.speakerIndex, text: t.text))
+        .toList();
+    if (objectTurns.isEmpty) return;
+    HapticFeedback.mediumImpact();
+    try {
+      await shareGroupHighlight(
+        personas: _personas,
+        cutouts: widget.participants.map((p) => p.cutout).toList(),
+        turns: objectTurns,
+        vibeLabel: widget.vibe.label,
+        mvpIndex: _mvpIndex,
+      );
+    } catch (e) {
+      debugPrint('Share group highlight failed: $e');
+    }
   }
 
   void _replayTurn(_GroupTurn turn) {
@@ -566,9 +632,9 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
       body: SafeArea(
         child: Column(
           children: [
-            // Top bar
+            // Clean Top bar: Back, Room Title + Vibe, Share Highlight, Pause/Resume
             Padding(
-              padding: const EdgeInsets.fromLTRB(6, 6, 10, 4),
+              padding: const EdgeInsets.fromLTRB(6, 6, 10, 2),
               child: Row(
                 children: [
                   IconButton(
@@ -585,12 +651,14 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
                           _roomTitle,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontFamily: voiceFont, fontSize: 20, color: Palette.bone),
+                          style: const TextStyle(fontFamily: voiceFont, fontSize: 21, color: Palette.bone),
                         ),
                         ValueListenableBuilder<String>(
                           valueListenable: _voice.activeEngine,
                           builder: (_, engine, _) => Text(
-                            engine.isEmpty ? 'Tap: pass mic · Hold: 👑 MVP' : 'Hold: 👑 MVP · $engine',
+                            engine.isEmpty
+                                ? '${widget.vibe.label} · Hold object for 👑 MVP'
+                                : '${widget.vibe.label} · $engine',
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: const TextStyle(fontSize: 11, color: Palette.muted),
@@ -599,25 +667,64 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
                       ],
                     ),
                   ),
-                  // Spice / Chaos level toggle
+                  IconButton(
+                    icon: const Icon(Icons.ios_share_rounded, color: Palette.bone, size: 20),
+                    onPressed: _shareGroupCard,
+                    tooltip: 'Share group highlight card',
+                  ),
+                  Material(
+                    color: Palette.inkRaised,
+                    borderRadius: BorderRadius.circular(14),
+                    child: InkWell(
+                      borderRadius: BorderRadius.circular(14),
+                      onTap: _toggleAutoPlay,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              _autoPlay ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                              size: 16,
+                              color: Palette.bone,
+                            ),
+                            const SizedBox(width: 4),
+                            Text(
+                              _autoPlay ? 'Pause' : (_autoPausedByLimit ? 'Keep going' : 'Resume'),
+                              style: const TextStyle(fontSize: 12, color: Palette.bone),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+
+            // Slim Control Strip: Spice, Lang, SFX mute
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
+              child: Row(
+                children: [
                   InkWell(
                     borderRadius: BorderRadius.circular(14),
                     onTap: _cycleSpice,
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
                         color: Palette.inkRaised,
                         borderRadius: BorderRadius.circular(14),
                         border: Border.all(
                           color: _spice == _SpiceLevel.chaotic
-                              ? Palette.warn.withValues(alpha: 0.6)
+                              ? Palette.warn.withValues(alpha: 0.65)
                               : Palette.inkLine,
                         ),
                       ),
-                      child: Text(_spice.label, style: const TextStyle(fontSize: 11, color: Palette.bone)),
+                      child: Text(_spice.label, style: const TextStyle(fontSize: 12, color: Palette.bone)),
                     ),
                   ),
-                  const SizedBox(width: 5),
+                  const SizedBox(width: 8),
                   PopupMenuButton<SpeakStyle>(
                     tooltip: 'Set conversation language for everyone',
                     color: Palette.inkRaised,
@@ -636,47 +743,39 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
                         ),
                     ],
                     child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
                       decoration: BoxDecoration(
                         color: Palette.inkRaised,
                         borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: Palette.inkLine),
                       ),
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
                           const Icon(Icons.translate_rounded, size: 14, color: Palette.bone),
-                          const SizedBox(width: 3),
+                          const SizedBox(width: 4),
                           Text(
                             _sharedStyle?.label ?? 'Lang',
-                            style: const TextStyle(fontSize: 11, color: Palette.bone),
+                            style: const TextStyle(fontSize: 12, color: Palette.bone),
                           ),
                         ],
                       ),
                     ),
                   ),
-                  const SizedBox(width: 5),
-                  Material(
-                    color: Palette.inkRaised,
+                  const SizedBox(width: 8),
+                  InkWell(
                     borderRadius: BorderRadius.circular(14),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: _toggleAutoPlay,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 7),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              _autoPlay ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                              size: 16,
-                              color: Palette.bone,
-                            ),
-                            if (_autoPausedByLimit) ...[
-                              const SizedBox(width: 3),
-                              const Text('Go', style: TextStyle(fontSize: 11, color: Palette.bone)),
-                            ],
-                          ],
-                        ),
+                    onTap: _toggleSfx,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                      decoration: BoxDecoration(
+                        color: Palette.inkRaised,
+                        borderRadius: BorderRadius.circular(14),
+                        border: Border.all(color: Palette.inkLine),
+                      ),
+                      child: Text(
+                        _sfxMuted ? '🔇 SFX' : '🔊 SFX',
+                        style: TextStyle(fontSize: 12, color: _sfxMuted ? Palette.muted : Palette.bone),
                       ),
                     ),
                   ),
@@ -786,7 +885,7 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
                   for (final r in _crowdReactions)
                     InkWell(
                       borderRadius: BorderRadius.circular(16),
-                      onTap: () => _triggerReaction(r.emoji, r.hint),
+                      onTap: () => _triggerReaction(r.emoji, r.hint, r.sfx),
                       child: Container(
                         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
                         decoration: BoxDecoration(

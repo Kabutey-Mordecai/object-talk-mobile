@@ -7,6 +7,7 @@ import '../storage/object_store.dart';
 import '../ui/orb.dart';
 import '../ui/splash.dart';
 import '../ui/theme.dart';
+import 'meet_screen.dart';
 
 /// Fast, lightweight home screen shown on launch so the app opens immediately
 /// without blocking on ARCore/camera initialization until the user taps Scan.
@@ -243,6 +244,7 @@ class MeetPickerSheet extends StatefulWidget {
 class _MeetPickerSheetState extends State<MeetPickerSheet> {
   static const _maxParticipants = 4;
   final _selected = <SavedObject>[];
+  SquadVibe _vibe = SquadVibe.rivals;
 
   void _toggle(SavedObject obj) {
     HapticFeedback.selectionClick();
@@ -347,7 +349,42 @@ class _MeetPickerSheetState extends State<MeetPickerSheet> {
                 },
               ),
             ),
-            const SizedBox(height: 16),
+            const SizedBox(height: 12),
+            const Text(
+              'Squad Vibe',
+              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Palette.muted),
+            ),
+            const SizedBox(height: 8),
+            SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  for (final vibe in SquadVibe.values) ...[
+                    ChoiceChip(
+                      selected: _vibe == vibe,
+                      showCheckmark: false,
+                      label: Text(
+                        vibe.label,
+                        style: TextStyle(
+                          fontSize: 12,
+                          fontWeight: _vibe == vibe ? FontWeight.w600 : FontWeight.normal,
+                          color: _vibe == vibe ? Palette.ink : Palette.bone,
+                        ),
+                      ),
+                      selectedColor: splashOrbColor,
+                      backgroundColor: Palette.inkRaised,
+                      side: BorderSide(color: _vibe == vibe ? splashOrbColor : Palette.inkLine),
+                      onSelected: (_) {
+                        HapticFeedback.selectionClick();
+                        setState(() => _vibe = vibe);
+                      },
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
             SizedBox(
               width: double.infinity,
               height: 52,
@@ -357,7 +394,9 @@ class _MeetPickerSheetState extends State<MeetPickerSheet> {
                   foregroundColor: ready ? Palette.ink : Palette.muted,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 ),
-                onPressed: ready ? () => Navigator.pop(context, List<SavedObject>.of(_selected)) : null,
+                onPressed: ready
+                    ? () => Navigator.pop(context, (participants: List<SavedObject>.of(_selected), vibe: _vibe))
+                    : null,
                 child: Text(
                   ready
                       ? 'Start Group Chat (${_selected.length})'

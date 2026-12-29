@@ -12,6 +12,7 @@ import 'package:object_talk/storage/object_store.dart';
 import 'package:object_talk/ui/quote_card.dart';
 import 'package:object_talk/vision/cutout.dart';
 import 'package:object_talk/voice/khaya_tts.dart';
+import 'package:object_talk/voice/sfx.dart';
 import 'package:object_talk/voice/voice.dart';
 import 'package:object_talk/voice/yarn_tts.dart';
 
@@ -498,5 +499,32 @@ void main() {
 
     final khaya = KhayaTts.assignDistinctSpeakers(squad.sublist(0, 3));
     expect(khaya.toSet(), hasLength(3));
+  });
+
+  test('generateSfxWav builds valid non-silent WAVs for every comic SFX', () {
+    for (final type in SfxType.values) {
+      final wav = generateSfxWav(type);
+      expect(wav.length, greaterThan(4000));
+      expect(String.fromCharCodes(wav.sublist(0, 4)), 'RIFF');
+      expect(String.fromCharCodes(wav.sublist(8, 12)), 'WAVE');
+    }
+  });
+
+  testWidgets('renderGroupHighlightPng produces a valid PNG banter card', (tester) async {
+    await tester.runAsync(() async {
+      final base = parsePersona(_caseJson);
+      final png = await renderGroupHighlightPng(
+        personas: [base, base.copyWith(voiceName: 'Kore')],
+        cutouts: const [],
+        turns: const [
+          (speakerIndex: 0, text: 'Chale, stop capping!'),
+          (speakerIndex: 1, text: 'Ei, who be you to talk?'),
+        ],
+        vibeLabel: '⚔️ Rivals',
+        mvpIndex: 0,
+      );
+      expect(png.length, greaterThan(1000));
+      expect(png.sublist(0, 4), [0x89, 0x50, 0x4E, 0x47]);
+    });
   });
 }
