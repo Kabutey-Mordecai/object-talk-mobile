@@ -315,9 +315,10 @@ Speech speechFromAudio(Uint8List bytes, String mimeType) {
 
 // The first (backend, model) pair that produced audio, with TTL for fallbacks.
 (FirebaseAI, String, DateTime?)? _tts;
+final _exhaustedTtsModels = <String>{};
 DateTime? _ttsUnavailableUntil;
-const _ttsAttemptTimeout = Duration(milliseconds: 3500);
-const _ttsCooldown = Duration(minutes: 5);
+const _ttsAttemptTimeout = Duration(seconds: 10);
+const _ttsCooldown = Duration(minutes: 2);
 
 (FirebaseAI, String)? _activeTts() {
   final cached = _tts;
@@ -329,11 +330,16 @@ const _ttsCooldown = Duration(minutes: 5);
   return (cached.$1, cached.$2);
 }
 
+bool _isDailyQuotaError(Object e) {
+  final msg = e.toString().toLowerCase();
+  return msg.contains('requests per day') || (msg.contains('quota exceeded') && msg.contains('retry in'));
+}
+
 /// Speak [text] in [persona]'s voice and accent with Gemini TTS. `<laugh>`-style
 /// tags in [text] are performed rather than read.
 Future<Speech> synthesize(String text, Persona persona) async {
-  // If cloud TTS recently failed across all models (e.g. free-tier quota), fail
-  // fast so Voice falls back to instant pre-warmed device TTS.
+  // If cloud TTS recently failed across all models, fail fast so Voice falls
+  // back to pre-warmed device TTS until cooldown expires.
   if (_ttsUnavailableUntil != null && DateTime.now().isBefore(_ttsUnavailableUntil!)) {
     throw StateError('Cloud TTS cooling down; using device TTS');
   }
@@ -360,44 +366,34 @@ Future<Speech> synthesize(String text, Persona persona) async {
     try {
       return await run(ai, modelName);
     } catch (e) {
+      if (_isDailyQuotaError(e)) _exhaustedTtsModels.add(modelName);
       _tts = null;
       debugPrint('Cached TTS $modelName failed: $e');
     }
   }
 
-  // Race the primary cloud TTS models in parallel with a 3.5s cap instead of
-  // waiting sequentially for 4 models (up to 20s) before device TTS fallback.
-  final ai = FirebaseAI.googleAI();
-  final completer = Completer<(String, Speech)>();
-  var remaining = ttsModels.length;
+  // Try TTS models sequentially (skipping models already known to have hit
+  // their daily free-tier cap in 0 ms) so we never burn quota on 4 models at
+  // once and give working Gemini TTS models a full 10s to synthesize studio audio.
   final errors = <String>[];
-
-  for (final modelName in ttsModels) {
-    run(ai, modelName).then(
-      (speech) {
-        if (!completer.isCompleted) completer.complete((modelName, speech));
-      },
-      onError: (Object e) {
+  for (final ai in _backends) {
+    for (final modelName in ttsModels) {
+      if (_exhaustedTtsModels.contains(modelName)) continue;
+      try {
+        final speech = await run(ai, modelName);
+        final isPrimary = modelName == ttsModels.first;
+        _tts = (ai, modelName, isPrimary ? null : DateTime.now().add(_fallbackTtl));
+        _ttsUnavailableUntil = null;
+        debugPrint('TTS using $modelName');
+        return speech;
+      } catch (e) {
         _noteBackendError(ai, e);
+        if (_isDailyQuotaError(e)) _exhaustedTtsModels.add(modelName);
         debugPrint('TTS $modelName unavailable: $e');
         errors.add('$modelName: $e');
-        remaining--;
-        if (remaining == 0 && !completer.isCompleted) {
-          completer.completeError(StateError('No TTS model worked. ${errors.join(' | ')}'));
-        }
-      },
-    );
+      }
+    }
   }
-
-  try {
-    final (modelName, speech) = await completer.future.timeout(_ttsAttemptTimeout);
-    final isPrimary = modelName == ttsModels.first;
-    _tts = (ai, modelName, isPrimary ? null : DateTime.now().add(_fallbackTtl));
-    _ttsUnavailableUntil = null;
-    debugPrint('TTS using $modelName');
-    return speech;
-  } catch (e) {
-    _ttsUnavailableUntil = DateTime.now().add(_ttsCooldown);
-    rethrow;
-  }
+  _ttsUnavailableUntil = DateTime.now().add(_ttsCooldown);
+  throw StateError('No TTS model worked. ${errors.join(' | ')}');
 }
