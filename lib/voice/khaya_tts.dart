@@ -63,10 +63,12 @@ class KhayaTts {
     return 'male_low';
   }
 
-  /// Cleans expressive punctuation/elongations (e.g. "Chaleee!", "—", "...")
-  /// so Khaya's smaller Pidgin TTS model pronounces words clearly.
+  /// Cleans expressive punctuation, elongations (e.g. "Chaleee!", "—", "..."),
+  /// and any parenthetical English translations so Khaya's Ghanaian language
+  /// TTS models pronounce words cleanly without mixing English.
   static String _cleanForKhaya(String text) {
     return text
+        .replaceAll(RegExp(r'\([^)]*\)'), ' ')
         .replaceAll(RegExp(r'[—–]+'), ', ')
         .replaceAll('…', '.')
         .replaceAll(RegExp(r'\.{2,}'), '.')

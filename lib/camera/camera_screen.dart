@@ -161,6 +161,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
 
     try {
       final persona = await identifyObject(small, mimeType: 'image/png', speakStyle: _speakStyle);
+      await _voice.stop();
       _voice.persona = persona;
       final savedId = ObjectStore.newId();
       final chat = PersonaChat(persona, photo: chatPhoto, mimeType: 'image/png');

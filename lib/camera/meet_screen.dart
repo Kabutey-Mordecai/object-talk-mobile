@@ -40,10 +40,15 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
   final _nudgeController = TextEditingController();
   final _turns = <_MeetTurn>[];
 
+  late Persona _personaA = widget.first.persona;
+  late Persona _personaB = widget.second.persona;
   late final PersonaChat _chatA;
   late final PersonaChat _chatB;
   late final Ticker _ticker;
   final _stageTick = ValueNotifier<int>(0);
+  SpeakStyle? _sharedStyle;
+
+  Persona _persona(int i) => i == 0 ? _personaA : _personaB;
 
   Duration _elapsed = Duration.zero;
   double _voiceLevel = 0;
@@ -131,8 +136,8 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
     if (_generating || _disposed) return;
     final speakerIdx = _nextSpeaker;
     final otherIdx = 1 - speakerIdx;
-    final speaker = _obj(speakerIdx);
-    final other = _obj(otherIdx);
+    final speakerPersona = _persona(speakerIdx);
+    final otherPersona = _persona(otherIdx);
     final chat = speakerIdx == 0 ? _chatA : _chatB;
 
     final lastOtherLine = _turns.lastWhere(
@@ -143,16 +148,20 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
     final nudge = _pendingNudge;
     _pendingNudge = null;
 
+    final langRule = speakerPersona.speakStyle == SpeakStyle.english
+        ? ''
+        : ' IMPORTANT: Reply STRICTLY in ${speakerPersona.speakStyle.label} ONLY — do NOT switch to English or include English translations.';
+
     final String prompt;
     if (nudge != null && nudge.isNotEmpty) {
       prompt = 'The human holding the phone just said to you both: "$nudge". '
-          'Respond in character to ${other.persona.characterName}!';
+          'Respond in character to ${otherPersona.characterName}!$langRule';
     } else if (lastOtherLine.text.isEmpty) {
-      prompt = 'You just noticed ${other.persona.characterName} (a ${other.persona.identifiedAs}) hovering right next to you! '
-          'Introduce yourself and start a fun conversation with them.';
+      prompt = 'You just noticed ${otherPersona.characterName} (a ${otherPersona.identifiedAs}) hovering right next to you! '
+          'Introduce yourself and start a fun conversation with them.$langRule';
     } else {
-      prompt = '${other.persona.characterName} just said to you: "${lastOtherLine.text}"\n'
-          'Reply directly to ${other.persona.characterName} in character.';
+      prompt = '${otherPersona.characterName} just said to you: "${lastOtherLine.text}"\n'
+          'Reply directly to ${otherPersona.characterName} in character.$langRule';
     }
 
     final turn = _MeetTurn(speakerIndex: speakerIdx, text: '', streaming: true);
@@ -183,7 +192,7 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
         });
         final spoken = raw.toString().trim();
         if (spoken.isNotEmpty) {
-          _voice.persona = speaker.persona;
+          _voice.persona = speakerPersona;
           _waitingForSpeech = true;
           _voice.enqueue(spoken);
           // Safety fallback only if Voice completely finishes without speaking.
@@ -228,6 +237,20 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
     }
   }
 
+  void _setBothLanguage(SpeakStyle style) {
+    HapticFeedback.selectionClick();
+    _voice.stop();
+    _waitingForSpeech = false;
+    setState(() {
+      _sharedStyle = style;
+      _personaA = _personaA.copyWith(speakStyle: style);
+      _personaB = _personaB.copyWith(speakStyle: style);
+    });
+    _chatA.updatePersona(_personaA);
+    _chatB.updatePersona(_personaB);
+    if (_autoPlay && !_generating) unawaited(_runNextTurn());
+  }
+
   void _toggleAutoPlay() {
     HapticFeedback.selectionClick();
     setState(() => _autoPlay = !_autoPlay);
@@ -268,6 +291,43 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
                       style: const TextStyle(fontFamily: voiceFont, fontSize: 22, color: Palette.bone),
                     ),
                   ),
+                  PopupMenuButton<SpeakStyle>(
+                    tooltip: 'Set conversation language for both objects',
+                    color: Palette.inkRaised,
+                    onSelected: _setBothLanguage,
+                    itemBuilder: (_) => [
+                      for (final s in SpeakStyle.values)
+                        PopupMenuItem<SpeakStyle>(
+                          value: s,
+                          child: Text(
+                            s.label,
+                            style: TextStyle(
+                              color: _sharedStyle == s ? Palette.bone : Palette.muted,
+                              fontWeight: _sharedStyle == s ? FontWeight.w600 : FontWeight.normal,
+                            ),
+                          ),
+                        ),
+                    ],
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                      decoration: BoxDecoration(
+                        color: Palette.inkRaised,
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.translate_rounded, size: 16, color: Palette.bone),
+                          const SizedBox(width: 4),
+                          Text(
+                            _sharedStyle?.label ?? 'Lang',
+                            style: const TextStyle(fontSize: 12, color: Palette.bone),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
                   TextButton.icon(
                     style: TextButton.styleFrom(
                       backgroundColor: Palette.inkRaised,
