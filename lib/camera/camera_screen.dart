@@ -89,10 +89,9 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Only stop speech when the app actually leaves the foreground.
-    // `inactive` fires for transient overlays like the Android volume slider
-    // or notification shade and must NOT interrupt or skip the active voice.
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+    // Allow an object to finish speaking if you glance away from the app;
+    // incoming phone calls still pause immediately via AudioSession.
+    if (state == AppLifecycleState.detached) {
       _voice.stop();
     }
   }

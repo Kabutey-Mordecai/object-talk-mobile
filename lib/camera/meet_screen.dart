@@ -88,6 +88,7 @@ class MeetScreen extends StatefulWidget {
 
 class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   static const _maxAutoTurns = 12;
+  static const _playbackNotifChannel = MethodChannel('object_talk/playback_notification');
 
   final _voice = Voice();
   final _sfx = SfxPlayer();
@@ -145,6 +146,7 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _playbackNotifChannel.setMethodCallHandler(_handleNotificationAction);
     _voice.onInterrupted = _pauseForInterruption;
     _voice.onClipPlayed = (pcm, sampleRate, envelope) {
       if (!_recordNextClip || _lastSpokenText.trim().isEmpty) return;
@@ -242,6 +244,41 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
 ''';
   }
 
+  Future<void> _handleNotificationAction(MethodCall call) async {
+    if (_disposed || !mounted || call.method != 'action') return;
+    final action = call.arguments as String?;
+    if (action == 'toggle') {
+      _toggleAutoPlay();
+    } else if (action == 'stop') {
+      _clearPrefetch();
+      _waitingForSpeech = false;
+      unawaited(_voice.stop());
+      unawaited(_sfx.stop());
+      unawaited(_speech.stop());
+      if (_autoPlay) setState(() => _autoPlay = false);
+      _hidePlaybackNotification();
+    }
+  }
+
+  void _syncPlaybackNotification({String? subtitle}) {
+    if (_disposed) return;
+    final text = subtitle ??
+        (_autoPlay
+            ? '${_personas[_activeSpeaker].characterName} is speaking…'
+            : 'Paused · Tap Play to continue');
+    unawaited(
+      _playbackNotifChannel.invokeMethod<void>('show', {
+        'title': _roomTitle,
+        'subtitle': text,
+        'playing': _autoPlay,
+      }).catchError((_) {}),
+    );
+  }
+
+  void _hidePlaybackNotification() {
+    unawaited(_playbackNotifChannel.invokeMethod<void>('hide').catchError((_) {}));
+  }
+
   void _pauseForInterruption() {
     if (_disposed || !mounted) return;
     _waitingForSpeech = false;
@@ -249,20 +286,19 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
     if (_autoPlay) {
       setState(() => _autoPlay = false);
     }
+    _syncPlaybackNotification(subtitle: 'Paused for call');
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // Pause Group Chat and silence speech when a phone call or another app
-    // takes over the screen (ignoring transient `inactive` volume overlays).
-    if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+    // Allow Group Chat to keep playing in the background (controlled via the
+    // Android playback notification!). Only tear down if the app is detached.
+    if (state == AppLifecycleState.detached) {
       _waitingForSpeech = false;
       unawaited(_voice.stop());
       unawaited(_sfx.stop());
       unawaited(_speech.stop());
-      if (mounted && _autoPlay) {
-        setState(() => _autoPlay = false);
-      }
+      _hidePlaybackNotification();
     }
   }
 
@@ -270,6 +306,8 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
   void dispose() {
     _disposed = true;
     WidgetsBinding.instance.removeObserver(this);
+    _playbackNotifChannel.setMethodCallHandler(null);
+    _hidePlaybackNotification();
     _voice.onInterrupted = null;
     _voice.speaking.removeListener(_onSpeakingChanged);
     _ticker.dispose();
@@ -441,6 +479,7 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
       ..khayaSpeakerOverride = _khayaSpeakers[speakerIdx];
     _waitingForSpeech = triggerNext;
     _voice.enqueue(text);
+    _syncPlaybackNotification(subtitle: '${_personas[speakerIdx].characterName}: ${displayText(text)}');
   }
 
   void _passMicTo(int index) {
@@ -750,8 +789,12 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
     if (!_autoPlay) {
       _voice.stop();
       _waitingForSpeech = false;
-    } else if (!_generating && !_voice.isBusy) {
-      unawaited(_runNextTurn());
+      _syncPlaybackNotification(subtitle: 'Paused · Tap Play to resume');
+    } else {
+      _syncPlaybackNotification();
+      if (!_generating && !_voice.isBusy) {
+        unawaited(_runNextTurn());
+      }
     }
   }
 

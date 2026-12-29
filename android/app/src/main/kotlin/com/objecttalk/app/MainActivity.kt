@@ -1,11 +1,22 @@
 package com.objecttalk.app
 
+import android.Manifest
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -34,6 +45,29 @@ class MainActivity : FlutterActivity() {
     private val ttsWaiters = mutableListOf<(Boolean) -> Unit>()
     private var pendingTtsResult: MethodChannel.Result? = null
     private var pendingUtteranceId: String? = null
+    private var playbackChannel: MethodChannel? = null
+    private var playbackReceiverRegistered = false
+    private var askedNotificationPermission = false
+
+    companion object {
+        private const val PLAYBACK_CHANNEL_ID = "object_talk_playback"
+        private const val PLAYBACK_NOTIF_ID = 4041
+        private const val ACTION_TOGGLE = "com.objecttalk.app.ACTION_PLAYBACK_TOGGLE"
+        private const val ACTION_STOP = "com.objecttalk.app.ACTION_PLAYBACK_STOP"
+    }
+
+    private val playbackReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            val action = when (intent?.action) {
+                ACTION_TOGGLE -> "toggle"
+                ACTION_STOP -> "stop"
+                else -> return
+            }
+            mainHandler.post {
+                playbackChannel?.invokeMethod("action", action)
+            }
+        }
+    }
 
     private val segmenter by lazy {
         SubjectSegmentation.getClient(
@@ -51,6 +85,19 @@ class MainActivity : FlutterActivity() {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // Hardware volume keys should always adjust Media volume (where voices play).
         volumeControlStream = AudioManager.STREAM_MUSIC
+        // Create silent low-importance channel for background playback controls.
+        ensurePlaybackNotificationChannel()
+        val filter = IntentFilter().apply {
+            addAction(ACTION_TOGGLE)
+            addAction(ACTION_STOP)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            registerReceiver(playbackReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
+        } else {
+            @Suppress("UnspecifiedRegisterReceiverFlag")
+            registerReceiver(playbackReceiver, filter)
+        }
+        playbackReceiverRegistered = true
         // Pre-warm Android TextToSpeech so fallback speech starts instantly.
         ensureTts {}
     }
@@ -83,6 +130,24 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        playbackChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "object_talk/playback_notification")
+        playbackChannel?.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "show" -> {
+                    val title = call.argument<String>("title").orEmpty().ifBlank { "Object Talk" }
+                    val subtitle = call.argument<String>("subtitle").orEmpty()
+                    val playing = call.argument<Boolean>("playing") ?: true
+                    showPlaybackNotification(title, subtitle, playing)
+                    result.success(null)
+                }
+                "hide" -> {
+                    hidePlaybackNotification()
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "object_talk/video")
             .setMethodCallHandler { call, result ->
@@ -258,7 +323,91 @@ class MainActivity : FlutterActivity() {
         r?.success(false)
     }
 
+    private fun ensurePlaybackNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            if (nm.getNotificationChannel(PLAYBACK_CHANNEL_ID) == null) {
+                val ch = NotificationChannel(
+                    PLAYBACK_CHANNEL_ID,
+                    "Object Talk Playback",
+                    NotificationManager.IMPORTANCE_LOW,
+                ).apply {
+                    description = "Play, pause, or stop object conversations from the notification shade."
+                    setShowBadge(false)
+                }
+                nm.createNotificationChannel(ch)
+            }
+        }
+    }
+
+    private fun showPlaybackNotification(title: String, subtitle: String, playing: Boolean) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            val granted = checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+            if (!granted) {
+                if (!askedNotificationPermission) {
+                    askedNotificationPermission = true
+                    requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 4042)
+                }
+                return
+            }
+        }
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val openIntent = Intent(this, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val openPending = PendingIntent.getActivity(
+            this,
+            0,
+            openIntent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val togglePending = PendingIntent.getBroadcast(
+            this,
+            1,
+            Intent(ACTION_TOGGLE).setPackage(packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+        val stopPending = PendingIntent.getBroadcast(
+            this,
+            2,
+            Intent(ACTION_STOP).setPackage(packageName),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+
+        val builder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            Notification.Builder(this, PLAYBACK_CHANNEL_ID)
+        } else {
+            @Suppress("DEPRECATION")
+            Notification.Builder(this)
+        }
+        val toggleIcon = if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
+        val toggleLabel = if (playing) "Pause" else "Play"
+        val notif = builder
+            .setSmallIcon(R.mipmap.ic_launcher)
+            .setContentTitle(title)
+            .setContentText(subtitle)
+            .setContentIntent(openPending)
+            .setOngoing(playing)
+            .setOnlyAlertOnce(true)
+            .addAction(Notification.Action.Builder(toggleIcon, toggleLabel, togglePending).build())
+            .addAction(Notification.Action.Builder(android.R.drawable.ic_menu_close_clear_cancel, "Stop", stopPending).build())
+            .build()
+        nm.notify(PLAYBACK_NOTIF_ID, notif)
+    }
+
+    private fun hidePlaybackNotification() {
+        val nm = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        nm.cancel(PLAYBACK_NOTIF_ID)
+    }
+
     override fun onDestroy() {
+        hidePlaybackNotification()
+        if (playbackReceiverRegistered) {
+            try {
+                unregisterReceiver(playbackReceiver)
+            } catch (_: Throwable) {}
+            playbackReceiverRegistered = false
+        }
         stopNativeTts()
         tts?.shutdown()
         tts = null
