@@ -35,7 +35,7 @@ object VideoClipExporter {
     private const val WIDTH = 720
     private const val HEIGHT = 1280
     private const val FPS = 20
-    private const val VIDEO_BITRATE = 2_600_000
+    private const val VIDEO_BITRATE = 1_800_000
     private const val AUDIO_BITRATE = 128_000
     private const val TIMEOUT_US = 10_000L
 

@@ -142,7 +142,8 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
         sampleRate: sampleRate,
         envelope: envelope,
       ));
-      if (_recordedClips.length > 3) _recordedClips.removeAt(0);
+      // Keep the entire banter session (up to 24 turns / ~2 minutes).
+      if (_recordedClips.length > 24) _recordedClips.removeAt(0);
     };
     _chats = [
       for (var i = 0; i < _count; i++)
@@ -513,11 +514,11 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 tileColor: Palette.ink,
                 leading: const Icon(Icons.movie_creation_rounded, color: Palette.bone),
-                title: const Text('15s Talking Video Clip (MP4)', style: TextStyle(color: Palette.bone, fontWeight: FontWeight.w600)),
+                title: const Text('Full Banter Video (MP4)', style: TextStyle(color: Palette.bone, fontWeight: FontWeight.w600)),
                 subtitle: Text(
                   _recordedClips.isEmpty
                       ? 'Wait for a cloud voice line (YarnGPT / Khaya / Gemini) first'
-                      : 'Vertical 9:16 video · ${_recordedClips.length} turn${_recordedClips.length == 1 ? '' : 's'} with bouncing cutouts & subtitles',
+                      : 'Vertical 9:16 · ${_recordedClips.length} turn${_recordedClips.length == 1 ? '' : 's'} (~${(_recordedClips.fold<int>(0, (s, c) => s + c.durationMs) / 1000).ceil()}s) with cutouts & subtitles',
                   style: const TextStyle(color: Palette.muted, fontSize: 12),
                 ),
                 onTap: () => Navigator.pop(sheetCtx, 'video'),

@@ -54,14 +54,14 @@ Uint8List resamplePcm16(Uint8List pcm, int fromRate, int toRate) {
   return out;
 }
 
-/// Stitches the most recent [clips] (up to [maxTotalMs]) into a uniform 44.1 kHz
-/// mono 16-bit PCM stream with [gapMs] of silence between speakers and returns
-/// the timed segment metadata for the native video encoder.
+/// Stitches all recorded [clips] (up to [maxTotalMs], default 2 minutes) into
+/// a uniform 44.1 kHz mono 16-bit PCM stream with [gapMs] of silence between
+/// speakers and returns the timed segment metadata for the native video encoder.
 ({Uint8List pcm, List<Map<String, Object>> segments}) stitchClips(
   List<RecordedTurnClip> clips, {
   int targetSampleRate = 44100,
   int gapMs = 260,
-  int maxTotalMs = 18000,
+  int maxTotalMs = 120000,
 }) {
   // Keep as many of the latest turns as fit cleanly within maxTotalMs (always at least 1).
   final chosen = <RecordedTurnClip>[];
@@ -135,7 +135,7 @@ Future<void> exportAndShareGroupVideo({
     'pcm': stitched.pcm,
     'sampleRate': sampleRate,
     'vibeLabel': vibeLabel,
-    if (mvpIndex != null) 'mvpIndex': mvpIndex,
+    'mvpIndex': ?mvpIndex,
   });
   if (mp4Path == null || mp4Path.isEmpty) {
     throw StateError('Video exporter returned no file path');
