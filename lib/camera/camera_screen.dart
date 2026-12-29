@@ -21,13 +21,12 @@ import '../auth/auth.dart';
 import '../conversation/conversation.dart';
 import '../conversation/conversation_panel.dart';
 import '../storage/object_store.dart';
-import '../ui/orb.dart';
-import '../ui/splash.dart';
 import '../ui/theme.dart';
 import '../vision/cutout.dart';
 import '../voice/voice.dart';
 import 'meet_screen.dart';
 import 'object_stage.dart';
+import 'ready_home.dart';
 
 enum _Phase { ready, live, identifying, talking }
 
@@ -307,7 +306,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
       context: context,
       backgroundColor: Palette.ink,
       showDragHandle: true,
-      builder: (sheetContext) => _MeetPickerSheet(objects: _saved),
+      builder: (sheetContext) => MeetPickerSheet(objects: _saved),
     );
     if (picked == null || !mounted) return;
     await Navigator.push(
@@ -368,7 +367,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
         fit: StackFit.expand,
         children: [
           if (_phase == _Phase.ready)
-            _ReadyHome(
+            ReadyHome(
               saved: _saved,
               onStart: _openCamera,
               onOpenSaved: _openSaved,
@@ -754,318 +753,6 @@ class _AccountButton extends StatelessWidget {
               ),
             ],
           ),
-        ),
-      ),
-    );
-  }
-}
-
-/// Fast, lightweight home screen shown on launch so the app opens immediately
-/// without blocking on ARCore/camera initialization until the user taps Scan.
-/// Also displays previously scanned objects ("Remember objects") and a button
-/// to let two saved objects meet and talk to each other.
-class _ReadyHome extends StatelessWidget {
-  const _ReadyHome({
-    required this.saved,
-    required this.onStart,
-    required this.onOpenSaved,
-    required this.onDeleteSaved,
-    required this.onMeet,
-  });
-
-  final List<SavedObject> saved;
-  final VoidCallback onStart;
-  final void Function(SavedObject) onOpenSaved;
-  final void Function(SavedObject) onDeleteSaved;
-  final VoidCallback? onMeet;
-
-  @override
-  Widget build(BuildContext context) {
-    final user = FirebaseAuth.instance.currentUser;
-    final firstName = user?.displayName?.trim().split(' ').firstOrNull;
-    return ColoredBox(
-      color: Palette.ink,
-      child: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(24, 54, 24, 24),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (saved.isEmpty)
-                Expanded(
-                  child: Center(
-                    child: CustomPaint(
-                      size: const Size.square(170),
-                      painter: OrbPainter(color: splashOrbColor, look: const Offset(0.2, -0.15)),
-                    ),
-                  ),
-                )
-              else ...[
-                Text(
-                  firstName != null && firstName.isNotEmpty ? 'Welcome back, $firstName' : 'Your Objects',
-                  style: const TextStyle(fontFamily: voiceFont, fontSize: 34, height: 1.12, color: Palette.bone),
-                ),
-                const SizedBox(height: 6),
-                const Text(
-                  'Tap any object to pick up where you left off, or hold to remove.',
-                  style: TextStyle(fontSize: 14, color: Palette.muted),
-                ),
-                const SizedBox(height: 16),
-                Expanded(
-                  child: GridView.builder(
-                    itemCount: saved.length,
-                    gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                      crossAxisCount: 2,
-                      mainAxisSpacing: 12,
-                      crossAxisSpacing: 12,
-                      childAspectRatio: 0.92,
-                    ),
-                    itemBuilder: (context, i) {
-                      final item = saved[i];
-                      final accent = Palette.accent(item.persona.category);
-                      return Material(
-                        color: Palette.inkRaised,
-                        borderRadius: BorderRadius.circular(18),
-                        child: InkWell(
-                          borderRadius: BorderRadius.circular(18),
-                          onTap: () => onOpenSaved(item),
-                          onLongPress: () => _confirmDelete(context, item),
-                          child: Padding(
-                            padding: const EdgeInsets.all(12),
-                            child: Column(
-                              children: [
-                                Expanded(
-                                  child: item.cutout.masked
-                                      ? Image.memory(item.cutout.png, fit: BoxFit.contain, gaplessPlayback: true)
-                                      : ClipRRect(
-                                          borderRadius: BorderRadius.circular(12),
-                                          child: Image.memory(item.cutout.png, fit: BoxFit.cover, gaplessPlayback: true),
-                                        ),
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  item.persona.characterName,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(fontFamily: voiceFont, fontSize: 19, color: Palette.bone),
-                                ),
-                                Text(
-                                  item.persona.identifiedAs,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(fontSize: 12, color: accent),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      );
-                    },
-                  ),
-                ),
-                const SizedBox(height: 14),
-              ],
-              if (saved.isEmpty) ...[
-                Text(
-                  firstName != null && firstName.isNotEmpty ? 'Ready, $firstName?' : 'Ready to wake\nsomething up?',
-                  style: const TextStyle(fontFamily: voiceFont, fontSize: 38, height: 1.12, color: Palette.bone),
-                ),
-                const SizedBox(height: 12),
-                const Text(
-                  'Open the camera, point at any everyday object, and tap the shutter to hear it speak.',
-                  style: TextStyle(fontSize: 16, height: 1.45, color: Palette.muted),
-                ),
-                const SizedBox(height: 28),
-              ],
-              if (onMeet != null) ...[
-                SizedBox(
-                  width: double.infinity,
-                  height: 52,
-                  child: OutlinedButton.icon(
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: Palette.bone,
-                      side: const BorderSide(color: Palette.inkLine),
-                      backgroundColor: Palette.inkRaised,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                    ),
-                    onPressed: onMeet,
-                    icon: const Icon(Icons.forum_rounded, size: 20),
-                    label: const Text(
-                      'Let two objects meet',
-                      style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 10),
-              ],
-              SizedBox(
-                width: double.infinity,
-                height: 56,
-                child: TextButton.icon(
-                  style: TextButton.styleFrom(
-                    backgroundColor: Palette.bone,
-                    foregroundColor: Palette.ink,
-                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                  ),
-                  onPressed: onStart,
-                  icon: const Icon(Icons.camera_alt_rounded, size: 22),
-                  label: const Text(
-                    'Scan an object',
-                    style: TextStyle(fontSize: 17, fontWeight: FontWeight.w600),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-
-  void _confirmDelete(BuildContext context, SavedObject item) {
-    showDialog<void>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        backgroundColor: Palette.inkRaised,
-        title: Text('Forget ${item.persona.characterName}?', style: const TextStyle(color: Palette.bone)),
-        content: Text(
-          'This removes ${item.persona.characterName} and your past chat from this device.',
-          style: const TextStyle(color: Palette.muted),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(dialogContext), child: const Text('Cancel')),
-          TextButton(
-            onPressed: () {
-              Navigator.pop(dialogContext);
-              onDeleteSaved(item);
-            },
-            child: const Text('Remove', style: TextStyle(color: Palette.warn)),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MeetPickerSheet extends StatefulWidget {
-  const _MeetPickerSheet({required this.objects});
-  final List<SavedObject> objects;
-
-  @override
-  State<_MeetPickerSheet> createState() => _MeetPickerSheetState();
-}
-
-class _MeetPickerSheetState extends State<_MeetPickerSheet> {
-  final _selected = <SavedObject>[];
-
-  void _toggle(SavedObject obj) {
-    HapticFeedback.selectionClick();
-    setState(() {
-      if (_selected.contains(obj)) {
-        _selected.remove(obj);
-      } else if (_selected.length < 2) {
-        _selected.add(obj);
-      } else {
-        _selected[1] = obj;
-      }
-    });
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return SafeArea(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              'Pick two objects to meet',
-              style: TextStyle(fontFamily: voiceFont, fontSize: 26, color: Palette.bone),
-            ),
-            const SizedBox(height: 4),
-            const Text(
-              'They’ll hover side-by-side and talk to each other in their own voices.',
-              style: TextStyle(fontSize: 14, color: Palette.muted),
-            ),
-            const SizedBox(height: 14),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 260),
-              child: ListView.separated(
-                shrinkWrap: true,
-                itemCount: widget.objects.length,
-                separatorBuilder: (_, _) => const SizedBox(height: 8),
-                itemBuilder: (context, i) {
-                  final obj = widget.objects[i];
-                  final picked = _selected.contains(obj);
-                  final accent = Palette.accent(obj.persona.category);
-                  return Material(
-                    color: picked ? Color.alphaBlend(accent.withValues(alpha: 0.22), Palette.inkRaised) : Palette.inkRaised,
-                    borderRadius: BorderRadius.circular(14),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: () => _toggle(obj),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-                        child: Row(
-                          children: [
-                            SizedBox.square(
-                              dimension: 38,
-                              child: obj.cutout.masked
-                                  ? Image.memory(obj.cutout.png, fit: BoxFit.contain)
-                                  : ClipOval(child: Image.memory(obj.cutout.png, fit: BoxFit.cover)),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(
-                                    obj.persona.characterName,
-                                    style: const TextStyle(fontFamily: voiceFont, fontSize: 19, color: Palette.bone),
-                                  ),
-                                  Text(
-                                    '${obj.persona.identifiedAs} · ${obj.persona.voiceName}',
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(fontSize: 12, color: accent),
-                                  ),
-                                ],
-                              ),
-                            ),
-                            Icon(
-                              picked ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
-                              color: picked ? accent : Palette.muted,
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-            const SizedBox(height: 16),
-            SizedBox(
-              width: double.infinity,
-              height: 52,
-              child: TextButton(
-                style: TextButton.styleFrom(
-                  backgroundColor: _selected.length == 2 ? Palette.bone : Palette.inkLine,
-                  foregroundColor: _selected.length == 2 ? Palette.ink : Palette.muted,
-                  shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
-                ),
-                onPressed: _selected.length == 2 ? () => Navigator.pop(context, (_selected[0], _selected[1])) : null,
-                child: Text(
-                  _selected.length == 2
-                      ? 'Start ${_selected[0].persona.characterName} & ${_selected[1].persona.characterName}'
-                      : 'Select ${2 - _selected.length} more',
-                  style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                ),
-              ),
-            ),
-          ],
         ),
       ),
     );

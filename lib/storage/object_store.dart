@@ -73,6 +73,16 @@ class ObjectStore {
 
   final Directory? _rootOverride;
   final bool _enableCloudSync;
+  final _writeChains = <String, Future<void>>{};
+
+  Future<void> _serialized(String id, Future<void> Function() task) {
+    final prev = _writeChains[id] ?? Future<void>.value();
+    final next = prev.catchError((_) {}).then((_) => task());
+    _writeChains[id] = next;
+    return next.whenComplete(() {
+      if (identical(_writeChains[id], next)) _writeChains.remove(id);
+    });
+  }
 
   CollectionReference<Map<String, dynamic>>? _cloudCol() {
     if (!_enableCloudSync) return null;
@@ -136,32 +146,32 @@ class ObjectStore {
   }
 
   /// Update just the persona and transcript for an already-saved object.
-  Future<void> updateMeta(String id, Persona persona, List<Message> messages) async {
-    final dir = Directory('${(await _root()).path}/$id');
-    final metaFile = File('${dir.path}/meta.json');
-    if (!await metaFile.exists()) return;
-    final raw = jsonDecode(await metaFile.readAsString()) as Map<String, dynamic>;
-    raw['updatedAt'] = DateTime.now().toIso8601String();
-    raw['persona'] = persona.toJson();
-    raw['turns'] = messages
-        .where((m) => !m.streaming && m.text.trim().isNotEmpty)
-        .map((m) => SavedTurn(fromUser: m.fromUser, text: m.text).toJson())
-        .toList();
-    await metaFile.writeAsString(jsonEncode(raw), flush: true);
-    final col = _cloudCol();
-    if (col != null) {
-      unawaited(
-        col.doc(id).set({
-          'id': id,
-          'updatedAt': raw['updatedAt'],
-          'persona': raw['persona'],
-          'turns': raw['turns'],
-        }, SetOptions(merge: true)).catchError((Object e) {
-          debugPrint('Cloud sync update skipped: $e');
-        }),
-      );
-    }
-  }
+  Future<void> updateMeta(String id, Persona persona, List<Message> messages) => _serialized(id, () async {
+        final dir = Directory('${(await _root()).path}/$id');
+        final metaFile = File('${dir.path}/meta.json');
+        if (!await metaFile.exists()) return;
+        final raw = jsonDecode(await metaFile.readAsString()) as Map<String, dynamic>;
+        raw['updatedAt'] = DateTime.now().toIso8601String();
+        raw['persona'] = persona.toJson();
+        raw['turns'] = messages
+            .where((m) => !m.streaming && m.text.trim().isNotEmpty)
+            .map((m) => SavedTurn(fromUser: m.fromUser, text: m.text).toJson())
+            .toList();
+        await metaFile.writeAsString(jsonEncode(raw), flush: true);
+        final col = _cloudCol();
+        if (col != null) {
+          unawaited(
+            col.doc(id).set({
+              'id': id,
+              'updatedAt': raw['updatedAt'],
+              'persona': raw['persona'],
+              'turns': raw['turns'],
+            }, SetOptions(merge: true)).catchError((Object e) {
+              debugPrint('Cloud sync update skipped: $e');
+            }),
+          );
+        }
+      });
 
   /// Pull any objects saved on another device for the signed-in user into local
   /// storage and return the merged list.

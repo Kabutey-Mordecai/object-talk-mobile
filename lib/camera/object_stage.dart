@@ -40,6 +40,7 @@ class _ObjectStageState extends State<ObjectStage> with SingleTickerProviderStat
   static const _revealDuration = Duration(milliseconds: 1100);
 
   late final Ticker _ticker;
+  final _frameTick = ValueNotifier<int>(0);
   Duration _elapsed = Duration.zero;
   double _voice = 0;
   Offset _tilt = Offset.zero, _tiltTarget = Offset.zero;
@@ -49,12 +50,11 @@ class _ObjectStageState extends State<ObjectStage> with SingleTickerProviderStat
   void initState() {
     super.initState();
     _ticker = createTicker((elapsed) {
-      setState(() {
-        _elapsed = elapsed;
-        // Ease toward the targets so motion never jitters.
-        _voice += (widget.level() - _voice) * 0.35;
-        _tilt = Offset.lerp(_tilt, _tiltTarget, 0.08)!;
-      });
+      _elapsed = elapsed;
+      // Ease toward the targets so motion never jitters.
+      _voice += (widget.level() - _voice) * 0.35;
+      _tilt = Offset.lerp(_tilt, _tiltTarget, 0.08)!;
+      _frameTick.value++;
     })
       ..start();
     _accel = accelerometerEventStream(samplingPeriod: SensorInterval.uiInterval).listen(
@@ -67,6 +67,7 @@ class _ObjectStageState extends State<ObjectStage> with SingleTickerProviderStat
   void dispose() {
     _accel?.cancel();
     _ticker.dispose();
+    _frameTick.dispose();
     super.dispose();
   }
 
@@ -74,9 +75,15 @@ class _ObjectStageState extends State<ObjectStage> with SingleTickerProviderStat
   Widget build(BuildContext context) {
     final still = MediaQuery.disableAnimationsOf(context);
     final size = MediaQuery.sizeOf(context);
-    final t = still ? 1.0 : (_elapsed.inMicroseconds / _revealDuration.inMicroseconds).clamp(0.0, 1.0);
-    final secs = _elapsed.inMicroseconds / 1e6;
-    final tilt = still ? Offset.zero : _tilt;
+    // Cache the image widgets outside the 60fps tick builder so they aren't
+    // re-instantiated every frame.
+    final frameImage = Image.memory(widget.frame, fit: BoxFit.cover, gaplessPlayback: true);
+    final cutoutImage = widget.cutout.masked
+        ? Image.memory(widget.cutout.png, fit: BoxFit.fill, gaplessPlayback: true)
+        : ClipRRect(
+            borderRadius: BorderRadius.circular(20),
+            child: Image.memory(widget.cutout.png, fit: BoxFit.fill, gaplessPlayback: true),
+          );
 
     // Where the object sat in the photo vs where it hovers.
     final c = widget.cutout.rect;
@@ -91,65 +98,69 @@ class _ObjectStageState extends State<ObjectStage> with SingleTickerProviderStat
       height: targetH,
     );
 
-    final lift = Curves.easeOutCubic.transform(t);
-    final settle = Curves.easeOutBack.transform(t);
-    final rect = Rect.lerp(from, target, lift)!;
-    final scale = 0.94 + 0.06 * settle; // overshoots a hair, then settles
+    return ValueListenableBuilder<int>(
+      valueListenable: _frameTick,
+      builder: (context, _, _) {
+        final t = still ? 1.0 : (_elapsed.inMicroseconds / _revealDuration.inMicroseconds).clamp(0.0, 1.0);
+        final secs = _elapsed.inMicroseconds / 1e6;
+        final tilt = still ? Offset.zero : _tilt;
 
-    // Hover: slow bob and sway that fade in as the lift finishes.
-    final hover = still ? 0.0 : Curves.easeIn.transform(t);
-    final bob = math.sin(secs * 2 * math.pi / 3.2) * 9 * hover;
-    final sway = math.sin(secs * 2 * math.pi / 5.1) * 0.02 * hover;
+        final lift = Curves.easeOutCubic.transform(t);
+        final settle = Curves.easeOutBack.transform(t);
+        final rect = Rect.lerp(from, target, lift)!;
+        final scale = 0.94 + 0.06 * settle; // overshoots a hair, then settles
 
-    // Talking: stretch up and narrow slightly on loud syllables, from the base.
-    final v = still ? 0.0 : _voice;
+        // Hover: slow bob and sway that fade in as the lift finishes.
+        final hover = still ? 0.0 : Curves.easeIn.transform(t);
+        final bob = math.sin(secs * 2 * math.pi / 3.2) * 9 * hover;
+        final sway = math.sin(secs * 2 * math.pi / 5.1) * 0.02 * hover;
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        // The photo recedes: blurred, dimmed, and drifting against the tilt.
-        Transform.translate(
-          offset: Offset(-tilt.dx * 18, tilt.dy * 14) * hover,
-          child: Transform.scale(
-            scale: 1.08,
-            child: ImageFiltered(
-              imageFilter: ui.ImageFilter.blur(sigmaX: 18 * lift, sigmaY: 18 * lift),
-              child: Image.memory(widget.frame, fit: BoxFit.cover, gaplessPlayback: true),
+        // Talking: stretch up and narrow slightly on loud syllables, from the base.
+        final v = still ? 0.0 : _voice;
+
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            // The photo recedes: blurred, dimmed, and drifting against the tilt.
+            Transform.translate(
+              offset: Offset(-tilt.dx * 18, tilt.dy * 14) * hover,
+              child: Transform.scale(
+                scale: 1.08,
+                child: ImageFiltered(
+                  imageFilter: ui.ImageFilter.blur(sigmaX: 18 * lift, sigmaY: 18 * lift),
+                  child: frameImage,
+                ),
+              ),
             ),
-          ),
-        ),
-        ColoredBox(color: Palette.ink.withValues(alpha: 0.5 * lift)),
-        // Contact shadow on the "floor" below the hover: tight, cast straight
-        // down, shrinking as the object rises.
-        Positioned(
-          left: target.center.dx - target.width * 0.36,
-          top: target.bottom + 18,
-          width: target.width * 0.72,
-          height: 16,
-          child: Opacity(
-            opacity: (0.55 - bob * 0.012).clamp(0.0, 1.0) * hover,
-            child: Transform.scale(scaleX: 1 - bob * 0.006, child: const CustomPaint(painter: _ShadowPainter())),
-          ),
-        ),
-        Positioned.fromRect(
-          rect: rect.translate(tilt.dx * 10 * hover, bob - tilt.dy * 8 * hover),
-          child: Transform(
-            alignment: Alignment.bottomCenter,
-            transform: Matrix4.identity()
-              ..setEntry(3, 2, 0.0012)
-              ..rotateY(tilt.dx * 0.22 * hover)
-              ..rotateX(-tilt.dy * 0.14 * hover)
-              ..rotateZ(sway)
-              ..scaleByDouble((1 - 0.03 * v) * scale, (1 + 0.07 * v) * scale, 1, 1),
-            child: widget.cutout.masked
-                ? Image.memory(widget.cutout.png, fit: BoxFit.fill, gaplessPlayback: true)
-                : ClipRRect(
-                    borderRadius: BorderRadius.circular(20),
-                    child: Image.memory(widget.cutout.png, fit: BoxFit.fill, gaplessPlayback: true),
-                  ),
-          ),
-        ),
-      ],
+            ColoredBox(color: Palette.ink.withValues(alpha: 0.5 * lift)),
+            // Contact shadow on the "floor" below the hover: tight, cast straight
+            // down, shrinking as the object rises.
+            Positioned(
+              left: target.center.dx - target.width * 0.36,
+              top: target.bottom + 18,
+              width: target.width * 0.72,
+              height: 16,
+              child: Opacity(
+                opacity: (0.55 - bob * 0.012).clamp(0.0, 1.0) * hover,
+                child: Transform.scale(scaleX: 1 - bob * 0.006, child: const CustomPaint(painter: _ShadowPainter())),
+              ),
+            ),
+            Positioned.fromRect(
+              rect: rect.translate(tilt.dx * 10 * hover, bob - tilt.dy * 8 * hover),
+              child: Transform(
+                alignment: Alignment.bottomCenter,
+                transform: Matrix4.identity()
+                  ..setEntry(3, 2, 0.0012)
+                  ..rotateY(tilt.dx * 0.22 * hover)
+                  ..rotateX(-tilt.dy * 0.14 * hover)
+                  ..rotateZ(sway)
+                  ..scaleByDouble((1 - 0.03 * v) * scale, (1 + 0.07 * v) * scale, 1, 1),
+                child: cutoutImage,
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 }

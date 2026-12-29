@@ -43,6 +43,7 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
   late final PersonaChat _chatA;
   late final PersonaChat _chatB;
   late final Ticker _ticker;
+  final _stageTick = ValueNotifier<int>(0);
 
   Duration _elapsed = Duration.zero;
   double _voiceLevel = 0;
@@ -74,10 +75,9 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
     _voice.speaking.addListener(_onSpeakingChanged);
     _ticker = createTicker((elapsed) {
       if (!mounted) return;
-      setState(() {
-        _elapsed = elapsed;
-        _voiceLevel += (_voice.level - _voiceLevel) * 0.35;
-      });
+      _elapsed = elapsed;
+      _voiceLevel += (_voice.level - _voiceLevel) * 0.35;
+      _stageTick.value++;
     })
       ..start();
     // Kick off the first exchange right away.
@@ -96,6 +96,7 @@ Speak directly to ${other.characterName} in 2 to 4 lively, expressive spoken sen
     _disposed = true;
     _voice.speaking.removeListener(_onSpeakingChanged);
     _ticker.dispose();
+    _stageTick.dispose();
     _speech.dispose();
     _voice.dispose();
     _nudgeController.dispose();
@@ -232,7 +233,6 @@ Speak directly to ${other.characterName} in 2 to 4 lively, expressive spoken sen
   Widget build(BuildContext context) {
     final accentA = Palette.accent(widget.first.persona.category);
     final accentB = Palette.accent(widget.second.persona.category);
-    final secs = _elapsed.inMicroseconds / 1e6;
     final still = MediaQuery.disableAnimationsOf(context);
 
     return Scaffold(
@@ -272,32 +272,38 @@ Speak directly to ${other.characterName} in 2 to 4 lively, expressive spoken sen
               ),
             ),
 
-            // Side-by-side hovering object stage
+            // Side-by-side hovering object stage (rebuilds only this band at 60fps)
             SizedBox(
               height: MediaQuery.sizeOf(context).height * 0.30,
-              child: Row(
-                children: [
-                  Expanded(
-                    child: _MeetActor(
-                      object: widget.first,
-                      accent: accentA,
-                      active: _activeSpeaker == 0,
-                      speaking: _activeSpeaker == 0 && _voice.speaking.value,
-                      voiceLevel: _activeSpeaker == 0 ? _voiceLevel : 0,
-                      bob: still ? 0 : math.sin(secs * 2 * math.pi / 3.2) * 7,
-                    ),
-                  ),
-                  Expanded(
-                    child: _MeetActor(
-                      object: widget.second,
-                      accent: accentB,
-                      active: _activeSpeaker == 1,
-                      speaking: _activeSpeaker == 1 && _voice.speaking.value,
-                      voiceLevel: _activeSpeaker == 1 ? _voiceLevel : 0,
-                      bob: still ? 0 : math.sin((secs + 1.4) * 2 * math.pi / 3.4) * 7,
-                    ),
-                  ),
-                ],
+              child: ValueListenableBuilder<int>(
+                valueListenable: _stageTick,
+                builder: (context, _, _) {
+                  final secs = _elapsed.inMicroseconds / 1e6;
+                  return Row(
+                    children: [
+                      Expanded(
+                        child: _MeetActor(
+                          object: widget.first,
+                          accent: accentA,
+                          active: _activeSpeaker == 0,
+                          speaking: _activeSpeaker == 0 && _voice.speaking.value,
+                          voiceLevel: _activeSpeaker == 0 ? _voiceLevel : 0,
+                          bob: still ? 0 : math.sin(secs * 2 * math.pi / 3.2) * 7,
+                        ),
+                      ),
+                      Expanded(
+                        child: _MeetActor(
+                          object: widget.second,
+                          accent: accentB,
+                          active: _activeSpeaker == 1,
+                          speaking: _activeSpeaker == 1 && _voice.speaking.value,
+                          voiceLevel: _activeSpeaker == 1 ? _voiceLevel : 0,
+                          bob: still ? 0 : math.sin((secs + 1.4) * 2 * math.pi / 3.4) * 7,
+                        ),
+                      ),
+                    ],
+                  );
+                },
               ),
             ),
 

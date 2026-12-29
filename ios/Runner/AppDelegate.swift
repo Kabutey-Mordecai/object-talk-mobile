@@ -1,3 +1,4 @@
+import AVFoundation
 import CoreImage
 import Flutter
 import UIKit
@@ -14,7 +15,9 @@ import Vision
 
   func didInitializeImplicitFlutterEngine(_ engineBridge: FlutterImplicitEngineBridge) {
     GeneratedPluginRegistrant.register(with: engineBridge.pluginRegistry)
-    SubjectLift.register(messenger: engineBridge.applicationRegistrar.messenger())
+    let messenger = engineBridge.applicationRegistrar.messenger()
+    SubjectLift.register(messenger: messenger)
+    NativeTts.shared.register(messenger: messenger)
   }
 }
 
@@ -88,5 +91,78 @@ enum SubjectLift {
     }
     let area = Double((y1 - y0) * (x1 - x0))
     return IndexSet(counts.filter { Double($0.value) >= area * 0.15 }.map(\.key))
+  }
+}
+
+/// On-device AVSpeechSynthesizer fallback for `object_talk/tts` so iOS has
+/// parity with Android when cloud Gemini TTS is rate-limited or offline.
+final class NativeTts: NSObject, AVSpeechSynthesizerDelegate {
+  static let shared = NativeTts()
+
+  private let synthesizer = AVSpeechSynthesizer()
+  private var pendingResult: FlutterResult?
+
+  override init() {
+    super.init()
+    synthesizer.delegate = self
+  }
+
+  func register(messenger: FlutterBinaryMessenger) {
+    let channel = FlutterMethodChannel(name: "object_talk/tts", binaryMessenger: messenger)
+    channel.setMethodCallHandler { [weak self] call, result in
+      guard let self else { return }
+      switch call.method {
+      case "speak":
+        let args = call.arguments as? [String: Any]
+        let text = (args?["text"] as? String) ?? ""
+        let pitch = Float((args?["pitch"] as? Double) ?? 1.0)
+        let rate = Float((args?["rate"] as? Double) ?? 1.0)
+        self.speak(text: text, pitch: pitch, rate: rate, result: result)
+      case "stop":
+        self.stop()
+        result(nil)
+      default:
+        result(FlutterMethodNotImplemented)
+      }
+    }
+  }
+
+  private func speak(text: String, pitch: Float, rate: Float, result: @escaping FlutterResult) {
+    let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty {
+      result(true)
+      return
+    }
+    stop()
+    pendingResult = result
+    let utterance = AVSpeechUtterance(string: trimmed)
+    utterance.voice = AVSpeechSynthesisVoice(language: "en-US")
+    utterance.pitchMultiplier = min(max(pitch, 0.6), 1.5)
+    utterance.rate = min(max(AVSpeechUtteranceDefaultSpeechRate * rate, AVSpeechUtteranceMinimumSpeechRate), AVSpeechUtteranceMaximumSpeechRate)
+    synthesizer.speak(utterance)
+  }
+
+  private func stop() {
+    if synthesizer.isSpeaking {
+      synthesizer.stopSpeaking(at: .immediate)
+    }
+    if let r = pendingResult {
+      pendingResult = nil
+      r(false)
+    }
+  }
+
+  func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didFinish utterance: AVSpeechUtterance) {
+    if let r = pendingResult {
+      pendingResult = nil
+      r(true)
+    }
+  }
+
+  func speechSynthesizer(_ synthesizer: AVSpeechSynthesizer, didCancel utterance: AVSpeechUtterance) {
+    if let r = pendingResult {
+      pendingResult = nil
+      r(false)
+    }
   }
 }

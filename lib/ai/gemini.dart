@@ -38,8 +38,21 @@ String ttsPromptForModel(String modelName, String text, Persona persona) => _tak
 /// The TTS model in use once one has worked, for logs and the smoke test.
 String? get ttsModel => _tts?.$2;
 
-/// The chat/vision (backend, model) pair that worked, reused for the session.
-(FirebaseAI, String)? _chatBackend;
+/// Cached (backend, model, expiresAt) pair. Primary models cache indefinitely
+/// (`expiresAt == null`); fallback models expire after [_fallbackTtl] so the
+/// session automatically recovers once a transient free-tier rate limit clears.
+(FirebaseAI, String, DateTime?)? _chatBackend;
+const _fallbackTtl = Duration(minutes: 2);
+
+(FirebaseAI, String)? _activeChatBackend() {
+  final cached = _chatBackend;
+  if (cached == null) return null;
+  if (cached.$3 != null && DateTime.now().isAfter(cached.$3!)) {
+    _chatBackend = null;
+    return null;
+  }
+  return (cached.$1, cached.$2);
+}
 
 /// Backends in order: Gemini Developer API (works on free Spark plan) first,
 /// then Agent Platform / Vertex AI (Blaze plan).
@@ -86,14 +99,15 @@ Future<Persona> identifyObject(Uint8List image, {required String mimeType}) asyn
     return parsePersona(text);
   }
 
-  if (_chatBackend case (final ai, final modelName)) return run(ai, modelName);
+  if (_activeChatBackend() case (final ai, final modelName)) return run(ai, modelName);
 
   FirebaseAIException? firstError;
   for (final ai in _backends) {
     for (final modelName in chatModels) {
       try {
         final persona = await run(ai, modelName);
-        _chatBackend = (ai, modelName);
+        final isPrimary = modelName == chatModels.first;
+        _chatBackend = (ai, modelName, isPrimary ? null : DateTime.now().add(_fallbackTtl));
         debugPrint('Identify/Chat using $modelName');
         return persona;
       } on FirebaseAIException catch (e) {
@@ -155,7 +169,7 @@ class PersonaChat {
     String? extraSystemContext,
     List<Content>? priorTurns,
   }) {
-    final (ai, modelName) = _chatBackend ?? (FirebaseAI.googleAI(), chatModels.first);
+    final (ai, modelName) = _activeChatBackend() ?? (FirebaseAI.googleAI(), chatModels.first);
     final instruction = extraSystemContext == null
         ? persona.systemPrompt
         : '${persona.systemPrompt}\n\n$extraSystemContext';
@@ -243,8 +257,18 @@ Speech speechFromAudio(Uint8List bytes, String mimeType) {
   return Speech(bytes, rate);
 }
 
-// The first (backend, model) pair that produced audio, reused for the session.
-(FirebaseAI, String)? _tts;
+// The first (backend, model) pair that produced audio, with TTL for fallbacks.
+(FirebaseAI, String, DateTime?)? _tts;
+
+(FirebaseAI, String)? _activeTts() {
+  final cached = _tts;
+  if (cached == null) return null;
+  if (cached.$3 != null && DateTime.now().isAfter(cached.$3!)) {
+    _tts = null;
+    return null;
+  }
+  return (cached.$1, cached.$2);
+}
 
 /// Speak [text] in [persona]'s voice and accent with Gemini TTS. `<laugh>`-style
 /// tags in [text] are performed rather than read.
@@ -265,14 +289,15 @@ Future<Speech> synthesize(String text, Persona persona) async {
     return speechFromAudio(audio.bytes, audio.mimeType);
   }
 
-  if (_tts case (final ai, final modelName)) return run(ai, modelName);
+  if (_activeTts() case (final ai, final modelName)) return run(ai, modelName);
 
   final errors = <String>[];
   for (final ai in _backends) {
     for (final modelName in ttsModels) {
       try {
         final speech = await run(ai, modelName);
-        _tts = (ai, modelName);
+        final isPrimary = modelName == ttsModels.first;
+        _tts = (ai, modelName, isPrimary ? null : DateTime.now().add(_fallbackTtl));
         debugPrint('TTS using $modelName');
         return speech;
       } on FirebaseAIException catch (e) {
