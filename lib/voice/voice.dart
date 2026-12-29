@@ -77,13 +77,13 @@ const _nativeTtsChannel = MethodChannel('object_talk/tts');
   final d = '${persona.voiceDirection} ${persona.ageEstimate} ${persona.voiceName}'.toLowerCase();
   if (['elderly', 'old', 'seventies', 'eighties', 'sixties', 'gravelly', 'algenib', 'gacrux', 'mature', 'antique']
       .any(d.contains)) {
-    return (pitch: 0.78, rate: 0.88);
+    return (pitch: 0.80, rate: 0.78);
   }
   if (['youthful', 'young', 'teens', 'twenties', 'upbeat', 'bright', 'leda', 'puck', 'zephyr', 'fenrir']
       .any(d.contains)) {
-    return (pitch: 1.12, rate: 1.05);
+    return (pitch: 1.08, rate: 0.91);
   }
-  return (pitch: 0.96, rate: 0.98);
+  return (pitch: 0.96, rate: 0.85);
 }
 
 /// Envelope resolution: one loudness value per this many milliseconds.

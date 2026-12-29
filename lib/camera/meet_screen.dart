@@ -108,7 +108,8 @@ Speak directly to ${other.characterName} in 2 to 4 lively, expressive spoken sen
     if (!_voice.speaking.value && _waitingForSpeech) {
       _waitingForSpeech = false;
       if (_autoPlay && !_generating) {
-        Future<void>.delayed(const Duration(milliseconds: 500), () {
+        // Natural conversational beat before the other object replies.
+        Future<void>.delayed(const Duration(milliseconds: 1100), () {
           if (!_disposed && mounted && _autoPlay && !_generating && !_voice.speaking.value) {
             unawaited(_runNextTurn());
           }

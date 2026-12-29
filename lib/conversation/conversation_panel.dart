@@ -91,7 +91,7 @@ class _ConversationPanelState extends State<ConversationPanel> {
       // Cancel any pending fallback timer while the object is actively talking.
       _autoListenToken++;
     } else if (justFinished) {
-      _scheduleAutoListen(delay: const Duration(milliseconds: 450));
+      _scheduleAutoListen(delay: const Duration(milliseconds: 650));
     }
   }
 
