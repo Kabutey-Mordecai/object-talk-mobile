@@ -119,13 +119,13 @@ String pidginForDeviceTts(String text, SpeakStyle style) {
   final d = '${persona.voiceDirection} ${persona.ageEstimate} ${persona.voiceName}'.toLowerCase();
   if (['elderly', 'old', 'seventies', 'eighties', 'sixties', 'gravelly', 'algenib', 'gacrux', 'mature', 'antique']
       .any(d.contains)) {
-    return (pitch: 0.80, rate: 0.78);
+    return (pitch: 0.80, rate: 0.84);
   }
   if (['youthful', 'young', 'teens', 'twenties', 'upbeat', 'bright', 'leda', 'puck', 'zephyr', 'fenrir']
       .any(d.contains)) {
-    return (pitch: 1.08, rate: 0.91);
+    return (pitch: 1.08, rate: 0.98);
   }
-  return (pitch: 0.96, rate: 0.85);
+  return (pitch: 0.96, rate: 0.92);
 }
 
 /// Envelope resolution: one loudness value per this many milliseconds.
@@ -228,7 +228,9 @@ class Voice implements Speaker {
       final session = await AudioSession.instance;
       if (_disposed) return;
       _interruptionSub = session.interruptionEventStream.listen((event) {
-        if (event.begin) {
+        // Ignore transient `duck` events from notification chimes (WhatsApp/SMS pings);
+        // only stop & pause on real interruptions like incoming phone/voice calls.
+        if (event.begin && event.type != AudioInterruptionType.duck) {
           onInterrupted?.call();
           unawaited(stop());
         }

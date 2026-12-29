@@ -127,6 +127,18 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
   SpeakStyle? _sharedStyle;
   _SpiceLevel _spice = _SpiceLevel.spicy;
 
+  // Pre-fetched next turn generated while the current speaker is talking so
+  // the handoff between objects feels nearly instant instead of waiting 5–7 s.
+  int? _prefetchedSpeaker;
+  Future<String>? _prefetchedReply;
+  int _prefetchGen = 0;
+
+  void _clearPrefetch() {
+    _prefetchGen++;
+    _prefetchedSpeaker = null;
+    _prefetchedReply = null;
+  }
+
   int get _count => widget.participants.length;
 
   @override
@@ -281,7 +293,8 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
           });
           return;
         }
-        Future<void>.delayed(const Duration(milliseconds: 1300), () {
+        // Crisp 450 ms conversational beat (next turn is already pre-fetched!).
+        Future<void>.delayed(const Duration(milliseconds: 450), () {
           if (!_disposed && mounted && _autoPlay && !_generating && !_voice.isBusy) {
             unawaited(_runNextTurn());
           }
@@ -302,24 +315,13 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
     }).join('\n');
   }
 
-  Future<void> _runNextTurn() async {
-    if (_generating || _disposed) return;
-    final speakerIdx = _forcedNextSpeaker ?? _nextSpeaker;
-    _forcedNextSpeaker = null;
-
+  String _buildPromptFor(int speakerIdx, {String? nudge, String? crowdHint}) {
     final speakerPersona = _personas[speakerIdx];
-    final chat = _chats[speakerIdx];
     final othersNames = [
       for (var i = 0; i < _count; i++)
         if (i != speakerIdx) _personas[i].characterName,
     ].join(', ');
-
-    final nudge = _pendingNudge;
-    _pendingNudge = null;
-    final crowdHint = _crowdReactionHint;
-    _crowdReactionHint = null;
     final transcript = _recentTranscript(speakerIdx);
-
     final mvpNote = _mvpIndex == null
         ? ''
         : _mvpIndex == speakerIdx
@@ -329,20 +331,52 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
     final crowdNote = crowdHint != null ? ' CROWD REACTION: $crowdHint' : '';
     final langRule = speakerPersona.speakStyle == SpeakStyle.english
         ? ''
-        : ' IMPORTANT: Reply STRICTLY in ${speakerPersona.speakStyle.label} ONLY — do NOT switch to English or include English translations.';
+        : speakerPersona.speakStyle.isGhanaianLocal
+            ? ' IMPORTANT: Reply in 1–2 short, natural everyday ${speakerPersona.speakStyle.label} sentences ONLY (no English).'
+            : ' IMPORTANT: Reply STRICTLY in ${speakerPersona.speakStyle.label} ONLY — do NOT switch to English or include English translations.';
 
-    final String prompt;
     if (nudge != null && nudge.isNotEmpty) {
-      prompt = transcript.isEmpty
+      return transcript.isEmpty
           ? 'The human host just threw a topic to the group ($othersNames and you): "$nudge". Kick off the reaction in character!$spiceNote$mvpNote$crowdNote$langRule'
           : 'Recent group chat:\n$transcript\n\nThe human host just said: "$nudge". Jump in and reply in character!$spiceNote$mvpNote$crowdNote$langRule';
-    } else if (transcript.isEmpty) {
-      prompt = 'You just noticed $othersNames hovering right next to you in a group chat! '
-          'Introduce yourself and kick off a fun, cheeky conversation with the room.$spiceNote$mvpNote$crowdNote$langRule';
-    } else {
-      prompt = 'Here is what the room just said:\n$transcript\n\n'
-          'Jump in as ${speakerPersona.characterName} — react directly to them in character!$spiceNote$mvpNote$crowdNote$langRule';
     }
+    if (transcript.isEmpty) {
+      return 'You just noticed $othersNames hovering right next to you in a group chat! '
+          'Introduce yourself and kick off a fun, cheeky conversation with the room.$spiceNote$mvpNote$crowdNote$langRule';
+    }
+    return 'Here is what the room just said:\n$transcript\n\n'
+        'Jump in as ${speakerPersona.characterName} — react directly to them in character!$spiceNote$mvpNote$crowdNote$langRule';
+  }
+
+  void _startPrefetch(int nextIdx) {
+    if (_disposed || !_autoPlay || _autoTurnsSinceHuman >= _maxAutoTurns) return;
+    final gen = ++_prefetchGen;
+    final prompt = _buildPromptFor(nextIdx);
+    _prefetchedSpeaker = nextIdx;
+    _prefetchedReply = () async {
+      final buf = StringBuffer();
+      await for (final chunk in _chats[nextIdx].reply(prompt)) {
+        if (_disposed || gen != _prefetchGen) return '';
+        buf.write(chunk);
+      }
+      return buf.toString();
+    }();
+  }
+
+  Future<void> _runNextTurn() async {
+    if (_generating || _disposed) return;
+    final speakerIdx = _forcedNextSpeaker ?? _nextSpeaker;
+    _forcedNextSpeaker = null;
+
+    final nudge = _pendingNudge;
+    _pendingNudge = null;
+    final crowdHint = _crowdReactionHint;
+    _crowdReactionHint = null;
+
+    final canUsePrefetch =
+        nudge == null && crowdHint == null && _prefetchedSpeaker == speakerIdx && _prefetchedReply != null;
+    final prefetchedFuture = canUsePrefetch ? _prefetchedReply : null;
+    _clearPrefetch();
 
     final turn = _GroupTurn(speakerIndex: speakerIdx, text: '', streaming: true);
     setState(() {
@@ -354,10 +388,18 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
 
     final raw = StringBuffer();
     try {
-      await for (final chunk in chat.reply(prompt)) {
+      if (prefetchedFuture != null) {
+        final full = await prefetchedFuture;
         if (_disposed) return;
-        raw.write(chunk);
-        setState(() => turn.text = displayText(raw.toString()));
+        raw.write(full);
+        setState(() => turn.text = displayText(full));
+      } else {
+        final prompt = _buildPromptFor(speakerIdx, nudge: nudge, crowdHint: crowdHint);
+        await for (final chunk in _chats[speakerIdx].reply(prompt)) {
+          if (_disposed) return;
+          raw.write(chunk);
+          setState(() => turn.text = displayText(raw.toString()));
+        }
       }
     } catch (e) {
       debugPrint('Group turn failed: $e');
@@ -366,15 +408,18 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
       }
     } finally {
       if (!_disposed && mounted) {
+        final nextIdx = (speakerIdx + 1) % _count;
         setState(() {
           turn.streaming = false;
           _generating = false;
-          _nextSpeaker = (speakerIdx + 1) % _count;
+          _nextSpeaker = nextIdx;
           _autoTurnsSinceHuman++;
         });
         final spoken = raw.toString().trim();
         if (spoken.isNotEmpty) {
           _speakAs(speakerIdx, spoken, triggerNext: true);
+          // Pre-fetch the next speaker's Gemini text while this speaker talks!
+          _startPrefetch(nextIdx);
           Future<void>.delayed(const Duration(seconds: 10), () {
             if (!_disposed && mounted && _waitingForSpeech && !_voice.isBusy && _autoPlay && !_generating) {
               _waitingForSpeech = false;
@@ -401,6 +446,7 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
   void _passMicTo(int index) {
     if (_disposed || _generating) return;
     HapticFeedback.selectionClick();
+    _clearPrefetch();
     _voice.stop();
     _waitingForSpeech = false;
     _autoTurnsSinceHuman = 0;
@@ -677,6 +723,7 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
 
   void _setAllLanguage(SpeakStyle style) {
     HapticFeedback.selectionClick();
+    _clearPrefetch();
     _voice.stop();
     _waitingForSpeech = false;
     _autoTurnsSinceHuman = 0;
