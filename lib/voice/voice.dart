@@ -55,7 +55,8 @@ class _QueuedSpeech {
         envelope = loudnessEnvelope(speech.pcm, speech.sampleRate),
         fallbackText = null,
         pitch = 1.0,
-        rate = 1.0;
+        rate = 1.0,
+        voiceKey = '';
 
   _QueuedSpeech.fallback(this.fallbackText, {required this.pitch, required this.rate, required this.voiceKey})
       : wav = null,
