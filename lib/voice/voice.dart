@@ -72,6 +72,31 @@ class _QueuedSpeech {
 
 const _nativeTtsChannel = MethodChannel('object_talk/tts');
 
+/// Phonetic hints applied ONLY when falling back to Android's offline TTS so
+/// Ghanaian/Nigerian Pidgin words aren't mangled by a US/UK offline voice.
+@visibleForTesting
+String pidginForDeviceTts(String text, SpeakStyle style) {
+  if (style == SpeakStyle.english) return text;
+  const replacements = <String, String>{
+    'chale': 'charlie',
+    'charley': 'charlie',
+    'herh': 'heh',
+    'ei': 'ay',
+    'dey': 'day',
+    'wey': 'way',
+    'abi': 'ah-bee',
+    'aswear': 'I swear',
+    'abeg': 'ah-beg',
+    'wetin': 'weh-tin',
+    'wahala': 'wa-ha-la',
+    'masa': 'massa',
+  };
+  return text.replaceAllMapped(RegExp(r'\b[A-Za-z]+\b'), (m) {
+    final word = m[0]!;
+    return replacements[word.toLowerCase()] ?? word;
+  });
+}
+
 /// Derive pitch and speech rate for native TTS fallback from [persona]'s age & direction.
 ({double pitch, double rate}) _nativeVoiceParams(Persona persona) {
   final d = '${persona.voiceDirection} ${persona.ageEstimate} ${persona.voiceName}'.toLowerCase();
@@ -212,7 +237,8 @@ class Voice implements Speaker {
         debugPrint('Gemini TTS failed, falling back to device TTS: $e');
         if (plain.isEmpty) return null;
         final params = _nativeVoiceParams(persona);
-        return _QueuedSpeech.fallback(plain, pitch: params.pitch, rate: params.rate, voiceKey: persona.voiceName);
+        final spoken = pidginForDeviceTts(plain, persona.speakStyle);
+        return _QueuedSpeech.fallback(spoken, pitch: params.pitch, rate: params.rate, voiceKey: persona.voiceName);
       },
     ));
     if (!_draining) _drain(_generation);

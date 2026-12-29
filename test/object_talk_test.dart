@@ -390,4 +390,15 @@ void main() {
     final roundTrip = Persona.fromJson(p.toJson());
     expect(roundTrip.speakStyle, SpeakStyle.ghanaPidgin);
   });
+
+  test('pidginForDeviceTts normalizes Pidgin words only for non-English styles', () {
+    expect(
+      pidginForDeviceTts('Ei Chale, you dey stress me!', SpeakStyle.ghanaPidgin),
+      'ay charlie, you day stress me!',
+    );
+    expect(
+      pidginForDeviceTts('Ei Chale, you dey stress me!', SpeakStyle.english),
+      'Ei Chale, you dey stress me!',
+    );
+  });
 }

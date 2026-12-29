@@ -164,6 +164,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
         persona,
         _voice,
         reply: chat.reply,
+        singleCallSpeech: true,
         onPersonaChanged: (updated) {
           _voice.persona = updated;
           chat.updatePersona(updated);
@@ -271,6 +272,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
       item.persona,
       _voice,
       reply: chat.reply,
+      singleCallSpeech: true,
       initialMessages: item.turns.map((t) => Message(fromUser: t.fromUser, text: t.text)).toList(),
       onPersonaChanged: (updated) {
         _voice.persona = updated;

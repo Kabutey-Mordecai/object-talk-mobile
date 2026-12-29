@@ -24,6 +24,7 @@ class Conversation extends ChangeNotifier {
     required Stream<String> Function(String message) reply,
     this.onPersonaChanged,
     this.onSavedStateChanged,
+    this.singleCallSpeech = false,
     List<Message>? initialMessages,
   })  : _persona = persona,
         _reply = reply, // ignore: prefer_initializing_formals (public name reads better)
@@ -38,6 +39,10 @@ class Conversation extends ChangeNotifier {
   final Stream<String> Function(String message) _reply;
   final void Function(Persona updated)? onPersonaChanged;
   final void Function()? onSavedStateChanged;
+
+  /// When true, speaks each reply in a single TTS call instead of splitting
+  /// sentence 1 + remainder, doubling daily free-tier TTS quota.
+  final bool singleCallSpeech;
   final List<Message> messages;
   final _splitter = SentenceSplitter();
   StreamSubscription<String>? _stream;
@@ -78,11 +83,16 @@ class Conversation extends ChangeNotifier {
         ..failed = failed;
       _stream = null;
       if (!failed) {
-        rest.addAll(_splitter.take(raw, isFinal: true));
-        // The opening sentence starts the voice early; the rest is one call so
-        // it keeps a natural flow instead of a stitched, per-sentence rhythm.
-        if (!spokeFirst && rest.isNotEmpty) speaker.enqueue(rest.removeAt(0));
-        if (rest.isNotEmpty) speaker.enqueue(rest.join(' '));
+        if (singleCallSpeech) {
+          final full = raw.trim();
+          if (full.isNotEmpty) speaker.enqueue(full);
+        } else {
+          rest.addAll(_splitter.take(raw, isFinal: true));
+          // The opening sentence starts the voice early; the rest is one call so
+          // it keeps a natural flow instead of a stitched, per-sentence rhythm.
+          if (!spokeFirst && rest.isNotEmpty) speaker.enqueue(rest.removeAt(0));
+          if (rest.isNotEmpty) speaker.enqueue(rest.join(' '));
+        }
       }
       onSavedStateChanged?.call();
       _notify();
@@ -92,12 +102,14 @@ class Conversation extends ChangeNotifier {
       (chunk) {
         raw += chunk;
         reply.text = displayText(raw);
-        final done = _splitter.take(raw);
-        if (!spokeFirst && done.isNotEmpty) {
-          speaker.enqueue(done.removeAt(0));
-          spokeFirst = true;
+        if (!singleCallSpeech) {
+          final done = _splitter.take(raw);
+          if (!spokeFirst && done.isNotEmpty) {
+            speaker.enqueue(done.removeAt(0));
+            spokeFirst = true;
+          }
+          rest.addAll(done);
         }
-        rest.addAll(done);
         _notify();
       },
       onError: (Object e) {
