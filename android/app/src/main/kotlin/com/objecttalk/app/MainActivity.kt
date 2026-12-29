@@ -5,6 +5,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Rect
 import android.media.AudioAttributes
+import android.media.AudioManager
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
@@ -46,6 +47,8 @@ class MainActivity : FlutterActivity() {
         super.onCreate(savedInstanceState)
         // Keep the screen awake during hands-free voice conversations.
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        // Hardware volume keys should always adjust Media volume (where voices play).
+        volumeControlStream = AudioManager.STREAM_MUSIC
         // Pre-warm Android TextToSpeech so fallback speech starts instantly.
         ensureTts {}
     }

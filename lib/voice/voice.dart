@@ -311,16 +311,19 @@ class Voice implements Speaker {
 
   @override
   Future<void> stop() async {
+    final wasNative = _nativeSpeaking;
     _generation++;
     _queue.clear();
     _draining = false;
     _nativeSpeaking = false;
     speaking.value = false;
     await _player.stop();
-    try {
-      await _nativeTtsChannel.invokeMethod<void>('stop');
-    } on MissingPluginException {
-      // Non-Android / test environment.
+    if (wasNative) {
+      try {
+        await _nativeTtsChannel.invokeMethod<void>('stop');
+      } on MissingPluginException {
+        // Non-Android / test environment.
+      }
     }
   }
 

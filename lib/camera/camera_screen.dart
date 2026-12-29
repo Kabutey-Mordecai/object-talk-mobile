@@ -89,7 +89,12 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed) _voice.stop();
+    // Only stop speech when the app actually leaves the foreground.
+    // `inactive` fires for transient overlays like the Android volume slider
+    // or notification shade and must NOT interrupt or skip the active voice.
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      _voice.stop();
+    }
   }
 
   /// On Android, removing the ARView already runs the plugin's native dispose;
