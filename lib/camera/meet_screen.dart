@@ -36,6 +36,7 @@ class MeetScreen extends StatefulWidget {
 
 class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateMixin {
   final _voice = Voice();
+  final _speech = SpeechInput();
   final _nudgeController = TextEditingController();
   final _turns = <_MeetTurn>[];
 
@@ -95,6 +96,7 @@ Speak directly to ${other.characterName} in 2 to 4 lively, expressive spoken sen
     _disposed = true;
     _voice.speaking.removeListener(_onSpeakingChanged);
     _ticker.dispose();
+    _speech.dispose();
     _voice.dispose();
     _nudgeController.dispose();
     super.dispose();
@@ -185,11 +187,11 @@ Speak directly to ${other.characterName} in 2 to 4 lively, expressive spoken sen
     }
   }
 
-  void _sendNudge() {
-    final text = _nudgeController.text.trim();
+  void _sendNudge([String? spoken]) {
+    final text = (spoken ?? _nudgeController.text).trim();
     if (text.isEmpty) return;
     HapticFeedback.selectionClick();
-    _nudgeController.clear();
+    if (spoken == null) _nudgeController.clear();
     _voice.stop();
     _waitingForSpeech = false;
     setState(() {
@@ -197,6 +199,22 @@ Speak directly to ${other.characterName} in 2 to 4 lively, expressive spoken sen
       _pendingNudge = text;
     });
     if (!_generating) unawaited(_runNextTurn());
+  }
+
+  Future<void> _toggleMic() async {
+    HapticFeedback.selectionClick();
+    if (_speech.listening.value) {
+      await _speech.stop();
+      return;
+    }
+    await _voice.stop();
+    _waitingForSpeech = false;
+    final ok = await _speech.start(_sendNudge);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Allow microphone and speech recognition in Settings to speak topics.'),
+      ));
+    }
   }
 
   void _toggleAutoPlay() {
@@ -374,46 +392,90 @@ Speak directly to ${other.characterName} in 2 to 4 lively, expressive spoken sen
                         },
                       ),
                     ),
-                    // Nudge bar
+                    // Nudge bar with voice mic + text input
                     Padding(
                       padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _nudgeController,
-                              onSubmitted: (_) => _sendNudge(),
-                              textInputAction: TextInputAction.send,
-                              style: const TextStyle(fontSize: 15, color: Palette.bone),
-                              cursorColor: Palette.bone,
-                              decoration: InputDecoration(
-                                hintText: 'Give them a topic to debate…',
-                                hintStyle: const TextStyle(color: Palette.muted),
-                                filled: true,
-                                fillColor: Palette.ink,
-                                isDense: true,
-                                contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(22),
-                                  borderSide: BorderSide.none,
+                      child: ValueListenableBuilder<bool>(
+                        valueListenable: _speech.listening,
+                        builder: (context, listening, _) => ValueListenableBuilder<TextEditingValue>(
+                          valueListenable: _nudgeController,
+                          builder: (context, value, _) {
+                            final hasText = value.text.trim().isNotEmpty;
+                            return Row(
+                              children: [
+                                Expanded(
+                                  child: listening
+                                      ? Container(
+                                          height: 44,
+                                          padding: const EdgeInsets.symmetric(horizontal: 14),
+                                          decoration: BoxDecoration(
+                                            color: Palette.ink,
+                                            borderRadius: BorderRadius.circular(22),
+                                          ),
+                                          child: ValueListenableBuilder<String>(
+                                            valueListenable: _speech.transcript,
+                                            builder: (context, heard, _) => Row(
+                                              children: [
+                                                const ThinkingOrb(state: OrbState.listening, size: 20, theme: OrbTheme.dark),
+                                                const SizedBox(width: 10),
+                                                Expanded(
+                                                  child: Text(
+                                                    heard.isEmpty ? 'Speak a topic for them…' : heard,
+                                                    maxLines: 1,
+                                                    overflow: TextOverflow.ellipsis,
+                                                    style: TextStyle(
+                                                      fontSize: 15,
+                                                      color: heard.isEmpty ? Palette.muted : Palette.bone,
+                                                    ),
+                                                  ),
+                                                ),
+                                              ],
+                                            ),
+                                          ),
+                                        )
+                                      : TextField(
+                                          controller: _nudgeController,
+                                          onSubmitted: (_) => _sendNudge(),
+                                          textInputAction: TextInputAction.send,
+                                          style: const TextStyle(fontSize: 15, color: Palette.bone),
+                                          cursorColor: Palette.bone,
+                                          decoration: InputDecoration(
+                                            hintText: 'Say or type a topic to debate…',
+                                            hintStyle: const TextStyle(color: Palette.muted),
+                                            filled: true,
+                                            fillColor: Palette.ink,
+                                            isDense: true,
+                                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                                            border: OutlineInputBorder(
+                                              borderRadius: BorderRadius.circular(22),
+                                              borderSide: BorderSide.none,
+                                            ),
+                                          ),
+                                        ),
                                 ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(width: 8),
-                          Material(
-                            color: Palette.bone,
-                            shape: const CircleBorder(),
-                            child: InkWell(
-                              customBorder: const CircleBorder(),
-                              onTap: _sendNudge,
-                              child: const SizedBox.square(
-                                dimension: 44,
-                                child: Icon(Icons.arrow_upward_rounded, color: Palette.ink, size: 20),
-                              ),
-                            ),
-                          ),
-                        ],
+                                const SizedBox(width: 8),
+                                Material(
+                                  color: (listening || hasText) ? Palette.bone : Palette.ink,
+                                  shape: const CircleBorder(),
+                                  child: InkWell(
+                                    customBorder: const CircleBorder(),
+                                    onTap: listening ? _toggleMic : (hasText ? _sendNudge : _toggleMic),
+                                    child: SizedBox.square(
+                                      dimension: 44,
+                                      child: Icon(
+                                        listening
+                                            ? Icons.stop_rounded
+                                            : (hasText ? Icons.arrow_upward_rounded : Icons.mic_rounded),
+                                        color: (listening || hasText) ? Palette.ink : Palette.bone,
+                                        size: 20,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            );
+                          },
+                        ),
                       ),
                     ),
                   ],

@@ -1,0 +1,216 @@
+rules_version = '2';
+
+// ===============================================================
+// Assumed Data Model
+// ===============================================================
+//
+// This security rules file assumes the following data structure:
+//
+// Collection: users/{uid}/objects
+// Document ID: {objectId} (timestamp/unique string matching the `id` field)
+// Fields:
+//   - id: string (required, immutable, 1..128 chars, must match {objectId})
+//   - updatedAt: string (required, ISO-8601 timestamp string, max 40 chars)
+//   - persona: map (required, strict allowed keys)
+//       - identifiedAs: string (required, 1..200 chars)
+//       - characterName: string (required, 1..100 chars)
+//       - voiceName: string (required, 1..64 chars)
+//       - category: string (optional, enum: mineral|plant|animal|artifact|food|other)
+//       - description: string (optional, max 2000 chars)
+//       - personality: string (optional, max 2000 chars)
+//       - speechHabits: string (optional, max 1000 chars)
+//       - voiceDirection: string (optional, max 500 chars)
+//       - ageEstimate: string (optional, max 200 chars)
+//       - origin: string (optional, max 200 chars)
+//       - greeting: string (optional, max 2000 chars)
+//       - facts: list (optional, max 30 items)
+//       - observations: list (optional, max 30 items)
+//       - box: list (optional, exact size 4 of numbers)
+//   - cutoutMasked: bool (required)
+//   - cutoutRect: list (required, exact size 4 of numbers [left, top, right, bottom])
+//   - turns: list (required, max 200 items; each item is {fromUser: bool, text: string})
+//   - cutoutB64: string (optional, base64 PNG thumbnail/cutout, max 700000 chars)
+//   - chatPhotoB64: string (optional, base64 small photo PNG, max 200000 chars)
+//
+// Access Control:
+//   - Only the authenticated owner (`request.auth.uid == uid`) may read, create,
+//     update, or delete documents under `users/{uid}/objects/{objectId}`.
+//   - All other paths and unauthenticated requests are denied by default.
+//
+// ===============================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===============================================================
+    // Helper Functions
+    // ===============================================================
+
+    // Check if the user is authenticated.
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    // Check if the authenticated user owns the path scoped by userId.
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    // Validate that the document contains all required fields.
+    function hasRequiredFields(fields) {
+      return request.resource.data.keys().hasAll(fields);
+    }
+
+    // Validate that the document contains only allowed fields.
+    function hasOnlyAllowedFields(fields) {
+      return request.resource.data.keys().hasOnly(fields);
+    }
+
+    // Validate that specified immutable fields have not changed on update.
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    // Validate a required string within inclusive length bounds.
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    // Validate an optional string field on a map (omitted, null, or bounded string).
+    function isValidOptionalMapString(mapData, field, maxLen) {
+      return !(field in mapData) ||
+             mapData[field] == null ||
+             (mapData[field] is string && mapData[field].size() <= maxLen);
+    }
+
+    // Validate an optional list field on a map with a max size bound.
+    function isValidOptionalMapList(mapData, field, maxSize) {
+      return !(field in mapData) ||
+             mapData[field] == null ||
+             (mapData[field] is list && mapData[field].size() <= maxSize);
+    }
+
+    // Validate ISO-8601 date-time string format (supports optional fractional seconds and timezone).
+    // Note: validates format only, not calendar logic.
+    function isValidIsoDateString(dateStr) {
+      return dateStr is string &&
+             dateStr.size() >= 19 &&
+             dateStr.size() <= 40 &&
+             dateStr.matches("^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}(\\.\\d{1,9})?(Z|[+-]\\d{2}:\\d{2})?$");
+    }
+
+    // Validate a 4-element numeric bounding rectangle [a, b, c, d].
+    function isValidRect(rect) {
+      return rect is list &&
+             rect.size() == 4 &&
+             rect[0] is number &&
+             rect[1] is number &&
+             rect[2] is number &&
+             rect[3] is number;
+    }
+
+    // ===============================================================
+    // Domain Validators
+    // ===============================================================
+
+    // Validate a single conversation turn map.
+    function isValidTurn(turn) {
+      return turn is map &&
+             turn.keys().hasAll(['fromUser', 'text']) &&
+             turn.keys().hasOnly(['fromUser', 'text']) &&
+             turn.fromUser is bool &&
+             isValidString(turn.text, 0, 5000);
+    }
+
+    // Validate the persona map structure, required fields, types, and size bounds.
+    function isValidPersona(persona) {
+      return persona is map &&
+             persona.keys().hasAll(['identifiedAs', 'characterName', 'voiceName']) &&
+             persona.keys().hasOnly([
+               'identifiedAs',
+               'category',
+               'description',
+               'characterName',
+               'personality',
+               'speechHabits',
+               'voiceName',
+               'voiceDirection',
+               'ageEstimate',
+               'origin',
+               'facts',
+               'observations',
+               'greeting',
+               'box'
+             ]) &&
+             isValidString(persona.identifiedAs, 1, 200) &&
+             isValidString(persona.characterName, 1, 100) &&
+             isValidString(persona.voiceName, 1, 64) &&
+             (!('category' in persona) || persona.category == null ||
+               persona.category in ['mineral', 'plant', 'animal', 'artifact', 'food', 'other']) &&
+             isValidOptionalMapString(persona, 'description', 2000) &&
+             isValidOptionalMapString(persona, 'personality', 2000) &&
+             isValidOptionalMapString(persona, 'speechHabits', 1000) &&
+             isValidOptionalMapString(persona, 'voiceDirection', 500) &&
+             isValidOptionalMapString(persona, 'ageEstimate', 200) &&
+             isValidOptionalMapString(persona, 'origin', 200) &&
+             isValidOptionalMapString(persona, 'greeting', 2000) &&
+             isValidOptionalMapList(persona, 'facts', 30) &&
+             isValidOptionalMapList(persona, 'observations', 30) &&
+             (!('box' in persona) || persona.box == null || isValidRect(persona.box));
+    }
+
+    // Validate a SavedObject document (used in BOTH create and update).
+    function isValidSavedObject(data, objectId) {
+      return hasRequiredFields([
+               'id',
+               'updatedAt',
+               'persona',
+               'cutoutMasked',
+               'cutoutRect',
+               'turns'
+             ]) &&
+             hasOnlyAllowedFields([
+               'id',
+               'updatedAt',
+               'persona',
+               'cutoutMasked',
+               'cutoutRect',
+               'turns',
+               'cutoutB64',
+               'chatPhotoB64'
+             ]) &&
+             isValidString(data.id, 1, 128) &&
+             data.id == objectId &&
+             isValidIsoDateString(data.updatedAt) &&
+             isValidPersona(data.persona) &&
+             data.cutoutMasked is bool &&
+             isValidRect(data.cutoutRect) &&
+             data.turns is list &&
+             data.turns.size() <= 200 &&
+             (data.turns.size() == 0 ||
+               (isValidTurn(data.turns[0]) && isValidTurn(data.turns[data.turns.size() - 1]))) &&
+             isValidOptionalMapString(data, 'cutoutB64', 700000) &&
+             isValidOptionalMapString(data, 'chatPhotoB64', 200000);
+    }
+
+    // ===============================================================
+    // Collection Rules
+    // ===============================================================
+
+    // User-owned saved objects collection.
+    match /users/{uid}/objects/{objectId} {
+      allow read: if isOwner(uid);
+      allow create: if isOwner(uid) &&
+                       isValidSavedObject(request.resource.data, objectId);
+      allow update: if isOwner(uid) &&
+                       areImmutableFieldsUnchanged(['id']) &&
+                       isValidSavedObject(request.resource.data, objectId);
+      allow delete: if isOwner(uid);
+    }
+
+    // Default deny everything else.
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

@@ -55,6 +55,7 @@ brag-output/
 .env.*
 *.jks
 *.keystore
+android/key.properties
 *.p12
 *.pem
 *firebase-adminsdk*.json

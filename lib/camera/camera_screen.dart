@@ -66,12 +66,16 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(_refreshSaved());
+    unawaited(_refreshSaved(syncCloud: true));
   }
 
-  Future<void> _refreshSaved() async {
+  Future<void> _refreshSaved({bool syncCloud = false}) async {
     final items = await _store.loadAll();
     if (mounted) setState(() => _saved = items);
+    if (syncCloud) {
+      final synced = await _store.syncFromCloud();
+      if (mounted) setState(() => _saved = synced);
+    }
   }
 
   @override

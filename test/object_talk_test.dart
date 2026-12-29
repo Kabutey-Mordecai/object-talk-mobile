@@ -9,6 +9,7 @@ import 'package:object_talk/ai/gemini.dart';
 import 'package:object_talk/ai/persona.dart';
 import 'package:object_talk/conversation/conversation.dart';
 import 'package:object_talk/storage/object_store.dart';
+import 'package:object_talk/ui/quote_card.dart';
 import 'package:object_talk/vision/cutout.dart';
 import 'package:object_talk/voice/voice.dart';
 
@@ -364,6 +365,16 @@ void main() {
 
       await store.delete('obj_1');
       expect(await store.loadAll(), isEmpty);
+    });
+  });
+
+  testWidgets('renderQuoteCardPng produces a valid PNG image', (tester) async {
+    await tester.runAsync(() async {
+      final persona = parsePersona(_caseJson);
+      final bytes = await renderQuoteCardPng(persona: persona, quote: 'Keep me out of the cushions.');
+      // PNG magic header: 0x89 P N G
+      expect(bytes.length, greaterThan(1000));
+      expect(bytes.sublist(0, 4), [0x89, 0x50, 0x4E, 0x47]);
     });
   });
 }

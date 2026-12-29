@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_thinking_orbs/flutter_thinking_orbs.dart';
 
 import '../ai/persona.dart';
+import '../ui/quote_card.dart';
 import '../ui/theme.dart';
 import '../vision/cutout.dart';
 import '../voice/voice.dart';
@@ -340,6 +341,23 @@ class _Header extends StatelessWidget {
         const SizedBox(width: 6),
         Semantics(
           button: true,
+          label: 'Share quote card',
+          child: Material(
+            color: Palette.inkRaised,
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: () => _shareLatestQuote(context),
+              child: const SizedBox.square(
+                dimension: 38,
+                child: Icon(Icons.ios_share_rounded, size: 18, color: Palette.bone),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
+        Semantics(
+          button: true,
           label: 'Customize voice and age',
           child: Material(
             color: Palette.inkRaised,
@@ -356,6 +374,25 @@ class _Header extends StatelessWidget {
         ),
       ],
     );
+  }
+
+  Future<void> _shareLatestQuote(BuildContext context) async {
+    HapticFeedback.selectionClick();
+    final quote = conversation.messages
+        .lastWhere(
+          (m) => !m.fromUser && m.text.trim().isNotEmpty,
+          orElse: () => Message(fromUser: false, text: displayText(conversation.persona.greeting)),
+        )
+        .text;
+    try {
+      await shareQuoteCard(persona: conversation.persona, quote: quote, cutout: avatar);
+    } catch (e) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(content: Text('Could not create shareable quote card.')),
+        );
+      }
+    }
   }
 
   void _openPersonaSheet(BuildContext context) {

@@ -13,6 +13,7 @@ dependencies:
       url: https://github.com/iamEtornam/ar_flutter_plugin
       ref: 3839410d9db3125fdf6133e80355f84b04650015
   audio_session: ^0.2.4
+  cloud_firestore: ^6.10.2
   firebase_ai: ^4.0.0
   firebase_app_check: ^0.4.8
   firebase_auth: ^6.7.0
@@ -24,6 +25,7 @@ dependencies:
   just_audio: ^0.10.6
   path_provider: ^2.1.5
   sensors_plus: ^7.1.0
+  share_plus: ^13.3.1
   speech_to_text: ^7.5.0
 dev_dependencies:
   flutter_test:

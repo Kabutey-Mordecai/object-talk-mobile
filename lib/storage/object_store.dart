@@ -1,8 +1,12 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' show Rect;
 
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path_provider/path_provider.dart';
 
 import '../ai/persona.dart';
@@ -63,9 +67,23 @@ class SavedObject {
 /// Persists scanned objects (persona JSON, cutout/frame/chat PNGs, and chat
 /// history) inside the app's documents directory.
 class ObjectStore {
-  ObjectStore({Directory? root}) : _rootOverride = root;
+  ObjectStore({Directory? root, bool? enableCloudSync})
+      : _rootOverride = root,
+        _enableCloudSync = enableCloudSync ?? (root == null);
 
   final Directory? _rootOverride;
+  final bool _enableCloudSync;
+
+  CollectionReference<Map<String, dynamic>>? _cloudCol() {
+    if (!_enableCloudSync) return null;
+    try {
+      final uid = FirebaseAuth.instance.currentUser?.uid;
+      if (uid == null) return null;
+      return FirebaseFirestore.instance.collection('users').doc(uid).collection('objects');
+    } catch (_) {
+      return null;
+    }
+  }
 
   Future<Directory> _root() async {
     if (_rootOverride != null) {
@@ -98,6 +116,23 @@ class ObjectStore {
       File('${dir.path}/frame.png').writeAsBytes(obj.frame, flush: true),
       File('${dir.path}/chat_photo.png').writeAsBytes(obj.chatPhoto, flush: true),
     ]);
+    unawaited(_pushCloud(obj, meta));
+  }
+
+  Future<void> _pushCloud(SavedObject obj, Map<String, dynamic> meta) async {
+    final col = _cloudCol();
+    if (col == null) return;
+    try {
+      final doc = Map<String, dynamic>.from(meta);
+      final cutoutB64 = base64Encode(obj.cutout.png);
+      final chatB64 = base64Encode(obj.chatPhoto);
+      // Keep well below Firestore's 1 MiB document limit.
+      if (cutoutB64.length <= 680000) doc['cutoutB64'] = cutoutB64;
+      if (chatB64.length <= 180000) doc['chatPhotoB64'] = chatB64;
+      await col.doc(obj.id).set(doc);
+    } catch (e) {
+      debugPrint('Cloud sync save skipped: $e');
+    }
   }
 
   /// Update just the persona and transcript for an already-saved object.
@@ -113,6 +148,89 @@ class ObjectStore {
         .map((m) => SavedTurn(fromUser: m.fromUser, text: m.text).toJson())
         .toList();
     await metaFile.writeAsString(jsonEncode(raw), flush: true);
+    final col = _cloudCol();
+    if (col != null) {
+      unawaited(
+        col.doc(id).set({
+          'id': id,
+          'updatedAt': raw['updatedAt'],
+          'persona': raw['persona'],
+          'turns': raw['turns'],
+        }, SetOptions(merge: true)).catchError((Object e) {
+          debugPrint('Cloud sync update skipped: $e');
+        }),
+      );
+    }
+  }
+
+  /// Pull any objects saved on another device for the signed-in user into local
+  /// storage and return the merged list.
+  Future<List<SavedObject>> syncFromCloud() async {
+    final local = await loadAll();
+    final col = _cloudCol();
+    if (col == null) return local;
+    try {
+      final snap = await col.orderBy('updatedAt', descending: true).limit(30).get();
+      final localById = {for (final o in local) o.id: o};
+      for (final doc in snap.docs) {
+        final d = doc.data();
+        final id = (d['id'] as String?) ?? doc.id;
+        final remoteAt = DateTime.tryParse((d['updatedAt'] as String?) ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0);
+        final existing = localById[id];
+        if (existing != null && !remoteAt.isAfter(existing.updatedAt)) continue;
+        final cutoutB64 = d['cutoutB64'] as String?;
+        final chatB64 = d['chatPhotoB64'] as String?;
+        if (cutoutB64 == null && existing == null) continue;
+        final cutoutPng = cutoutB64 != null ? base64Decode(cutoutB64) : existing!.cutout.png;
+        final chatPng = chatB64 != null ? base64Decode(chatB64) : (existing?.chatPhoto ?? cutoutPng);
+        final framePng = existing?.frame ?? cutoutPng;
+        final r = d['cutoutRect'] as List<dynamic>?;
+        final rect = (r != null && r.length == 4)
+            ? Rect.fromLTRB(
+                (r[0] as num).toDouble(),
+                (r[1] as num).toDouble(),
+                (r[2] as num).toDouble(),
+                (r[3] as num).toDouble(),
+              )
+            : (existing?.cutout.rect ?? const Rect.fromLTRB(0.2, 0.25, 0.8, 0.65));
+        final turns = (d['turns'] as List<dynamic>? ?? const [])
+            .whereType<Map<String, dynamic>>()
+            .map(SavedTurn.fromJson)
+            .toList();
+        final merged = SavedObject(
+          id: id,
+          persona: Persona.fromJson(d['persona'] as Map<String, dynamic>),
+          cutout: Cutout(png: cutoutPng, rect: rect, masked: d['cutoutMasked'] == true),
+          frame: framePng,
+          chatPhoto: chatPng,
+          turns: turns,
+          updatedAt: remoteAt,
+        );
+        // Save locally without echoing back to cloud.
+        final dir = Directory('${(await _root()).path}/$id');
+        if (!await dir.exists()) await dir.create(recursive: true);
+        await Future.wait([
+          File('${dir.path}/meta.json').writeAsString(
+            jsonEncode({
+              'id': merged.id,
+              'updatedAt': merged.updatedAt.toIso8601String(),
+              'persona': merged.persona.toJson(),
+              'cutoutMasked': merged.cutout.masked,
+              'cutoutRect': [rect.left, rect.top, rect.right, rect.bottom],
+              'turns': turns.map((t) => t.toJson()).toList(),
+            }),
+            flush: true,
+          ),
+          File('${dir.path}/cutout.png').writeAsBytes(cutoutPng, flush: true),
+          File('${dir.path}/frame.png').writeAsBytes(framePng, flush: true),
+          File('${dir.path}/chat_photo.png').writeAsBytes(chatPng, flush: true),
+        ]);
+      }
+      return loadAll();
+    } catch (e) {
+      debugPrint('Cloud sync pull skipped: $e');
+      return local;
+    }
   }
 
   Future<List<SavedObject>> loadAll() async {
@@ -170,5 +288,11 @@ class ObjectStore {
   Future<void> delete(String id) async {
     final dir = Directory('${(await _root()).path}/$id');
     if (await dir.exists()) await dir.delete(recursive: true);
+    final col = _cloudCol();
+    if (col != null) {
+      unawaited(col.doc(id).delete().catchError((Object e) {
+        debugPrint('Cloud sync delete skipped: $e');
+      }));
+    }
   }
 }
