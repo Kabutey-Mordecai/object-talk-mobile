@@ -653,7 +653,8 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
   Widget build(BuildContext context) {
     final still = MediaQuery.disableAnimationsOf(context);
     final size = MediaQuery.sizeOf(context);
-    final stageHeight = size.height * (_count == 4 ? 0.33 : 0.27);
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 60;
+    final stageHeight = keyboardOpen ? 0.0 : size.height * (_count == 4 ? 0.31 : 0.26);
 
     return Scaffold(
       backgroundColor: Palette.ink,
@@ -730,11 +731,13 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
               ),
             ),
 
-            // Slim Control Strip: Spice, Lang, SFX mute
+            // Slim Control Strip: Spice, Lang, SFX mute (horizontally scrollable for narrow screens)
             Padding(
-              padding: const EdgeInsets.fromLTRB(16, 2, 16, 4),
-              child: Row(
-                children: [
+              padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
+              child: SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
                   InkWell(
                     borderRadius: BorderRadius.circular(14),
                     onTap: _cycleSpice,
@@ -809,16 +812,18 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
                   ),
                 ],
               ),
-            ),
-
-            // Hovering N-object stage + floating emoji reactions
-            SizedBox(
-              height: stageHeight,
-              child: ValueListenableBuilder<int>(
-                valueListenable: _stageTick,
-                builder: (_, _, _) => _buildStage(still, stageHeight, size.width),
               ),
             ),
+
+            // Hovering N-object stage + floating emoji reactions (auto-collapses while keyboard is open)
+            if (!keyboardOpen)
+              SizedBox(
+                height: stageHeight,
+                child: ValueListenableBuilder<int>(
+                  valueListenable: _stageTick,
+                  builder: (_, _, _) => _buildStage(still, stageHeight, size.width),
+                ),
+              ),
 
             // Group transcript (tap to replay, long-press to share Quote Card)
             Expanded(
@@ -904,50 +909,52 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
               ),
             ),
 
-            // Live Crowd Reaction bar + Party Modes
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  for (final r in _crowdReactions)
-                    InkWell(
-                      borderRadius: BorderRadius.circular(16),
-                      onTap: () => _triggerReaction(r.emoji, r.hint, r.sfx),
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: Palette.inkRaised,
-                          borderRadius: BorderRadius.circular(16),
-                          border: Border.all(color: Palette.inkLine),
+            // Live Crowd Reaction bar + Party Modes (hidden while typing so keyboard never overflows)
+            if (!keyboardOpen) ...[
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+                  children: [
+                    for (final r in _crowdReactions)
+                      InkWell(
+                        borderRadius: BorderRadius.circular(16),
+                        onTap: () => _triggerReaction(r.emoji, r.hint, r.sfx),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+                          decoration: BoxDecoration(
+                            color: Palette.inkRaised,
+                            borderRadius: BorderRadius.circular(16),
+                            border: Border.all(color: Palette.inkLine),
+                          ),
+                          child: Text(r.emoji, style: const TextStyle(fontSize: 17)),
                         ),
-                        child: Text(r.emoji, style: const TextStyle(fontSize: 17)),
                       ),
-                    ),
-                ],
+                  ],
+                ),
               ),
-            ),
 
-            SizedBox(
-              height: 34,
-              child: ListView.separated(
-                scrollDirection: Axis.horizontal,
-                padding: const EdgeInsets.symmetric(horizontal: 12),
-                itemCount: _partyModes.length,
-                separatorBuilder: (_, _) => const SizedBox(width: 8),
-                itemBuilder: (_, i) {
-                  final mode = _partyModes[i];
-                  return ActionChip(
-                    visualDensity: VisualDensity.compact,
-                    backgroundColor: Palette.inkRaised,
-                    side: const BorderSide(color: Palette.inkLine),
-                    label: Text(mode.label, style: const TextStyle(fontSize: 12, color: Palette.bone)),
-                    onPressed: () => _triggerPartyMode(mode),
-                  );
-                },
+              SizedBox(
+                height: 34,
+                child: ListView.separated(
+                  scrollDirection: Axis.horizontal,
+                  padding: const EdgeInsets.symmetric(horizontal: 12),
+                  itemCount: _partyModes.length,
+                  separatorBuilder: (_, _) => const SizedBox(width: 8),
+                  itemBuilder: (_, i) {
+                    final mode = _partyModes[i];
+                    return ActionChip(
+                      visualDensity: VisualDensity.compact,
+                      backgroundColor: Palette.inkRaised,
+                      side: const BorderSide(color: Palette.inkLine),
+                      label: Text(mode.label, style: const TextStyle(fontSize: 12, color: Palette.bone)),
+                      onPressed: () => _triggerPartyMode(mode),
+                    );
+                  },
+                ),
               ),
-            ),
-            const SizedBox(height: 6),
+              const SizedBox(height: 6),
+            ],
 
             // Human moderator voice + text composer
             Padding(
