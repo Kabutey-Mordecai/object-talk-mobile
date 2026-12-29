@@ -44,7 +44,7 @@ enum SquadVibe {
 enum _SpiceLevel {
   chill('😌 Chill', 'Keep it warm, friendly, and lighthearted with gentle teasing.'),
   spicy('🌶️ Spicy', 'Be witty, bold, and cheeky — form alliances, tease hard, and deliver sharp comebacks.'),
-  chaotic('🔥 Chaotic', 'MAXIMUM DRAMA & COMEDY! Overreact dramatically, throw playful shade, expose petty secrets, and hype the room like a wild comedy show (still lighthearted and harmless).');
+  chaotic('🔥 Chaotic', 'MAXIMUM DRAMA & COMEDY! Unleash hilarious Ghanaian-style yabbing — dramatically call out each other’s visible flaws, age, and laziness, throw bold theatrical shade, expose petty secrets, and clap back with zero mercy (still witty, playful, and zero profanity).');
 
   const _SpiceLevel(this.label, this.directive);
   final String label;
@@ -215,16 +215,18 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
     for (var i = 0; i < _count; i++) {
       if (i == selfIndex) continue;
       final p = _personas[i];
-      others.add('${p.characterName} (${p.identifiedAs}: ${p.description})');
+      final obs = p.observations.isEmpty ? '' : '; visible traits: ${p.observations.join(', ')}';
+      others.add('${p.characterName} (${p.identifiedAs}, age: ${p.ageEstimate}, ${p.description}$obs)');
     }
     final vibeLine = widget.vibe.directiveFor(selfIndex, _personas.first.characterName);
     return '''
 SPECIAL MOMENT — GROUP CHAT WITH OTHER OBJECTS IN THE ROOM:
-You are hanging out live with ${others.join('; ')}.
+You are hanging out live with ${others.join(' | ')}.
 $vibeLine
 Treat this like a lively, hilarious group of friends / friendly rivals bantering in real life:
-- React directly to what the others in the room just said — form cheeky alliances, playfully ragebait or roast someone by name, defend yourself, or jump in with a hot take.
-- Keep it witty, warm, and genuinely funny (2 to 3 punchy spoken sentences, plain spoken text, no markdown, no name prefix).
+- React directly to what the others in the room just said — form cheeky alliances, playfully roast someone BY NAME using their actual visible traits or age above, defend yourself with sharp comebacks, or jump in with a hot take.
+- NEVER apologize or agree meekly when roasted — always clap back with dramatic comedic flair!
+- Keep it witty, bold, and genuinely funny (2 to 3 punchy spoken sentences, plain spoken text, no markdown, no name prefix, zero profanity).
 ''';
   }
 
