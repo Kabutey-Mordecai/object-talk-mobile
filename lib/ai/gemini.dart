@@ -143,20 +143,28 @@ class PersonaChat {
   })  : _photo = photo,
         _mimeType = mimeType,
         _persona = persona,
-        _extraSystemContext = extraSystemContext,
-        _session = _createSession(
-          persona,
-          photo: photo,
-          mimeType: mimeType,
-          extraSystemContext: extraSystemContext,
-          priorTurns: _toContentTurns(priorMessages),
-        );
+        _extraSystemContext = extraSystemContext {
+    final (ai, modelName) = _activeChatBackend() ?? (FirebaseAI.googleAI(), chatModels.first);
+    _aiInstance = ai;
+    _modelName = modelName;
+    _session = _createSession(
+      persona,
+      ai: ai,
+      modelName: modelName,
+      photo: photo,
+      mimeType: mimeType,
+      extraSystemContext: extraSystemContext,
+      priorTurns: _toContentTurns(priorMessages),
+    );
+  }
 
   final Uint8List _photo;
   final String _mimeType;
   final String? _extraSystemContext;
   Persona _persona;
-  ChatSession _session;
+  late FirebaseAI _aiInstance;
+  late String _modelName;
+  late ChatSession _session;
 
   static List<Content> _toContentTurns(List<({bool fromUser, String text})> messages) {
     // Skip the opening greeting (already seeded as the first model turn) and
@@ -176,12 +184,13 @@ class PersonaChat {
 
   static ChatSession _createSession(
     Persona persona, {
+    required FirebaseAI ai,
+    required String modelName,
     required Uint8List photo,
     required String mimeType,
     String? extraSystemContext,
     List<Content>? priorTurns,
   }) {
-    final (ai, modelName) = _activeChatBackend() ?? (FirebaseAI.googleAI(), chatModels.first);
     final instruction = extraSystemContext == null
         ? persona.systemPrompt
         : '${persona.systemPrompt}\n\n$extraSystemContext';
@@ -205,36 +214,70 @@ class PersonaChat {
     ]);
   }
 
+  List<Content> _priorTurns() {
+    final history = _session.history.toList();
+    final turns = history.length > 2 ? history.sublist(2) : const <Content>[];
+    // Ensure history ends on a model turn before re-seeding startChat.
+    if (turns.isNotEmpty && turns.last.role == 'user') {
+      return turns.sublist(0, turns.length - 1);
+    }
+    return turns;
+  }
+
   /// Rebuild the chat session with updated persona details (e.g. age or
   /// personality) while keeping the conversation history intact.
   void updatePersona(Persona updated) {
     final promptChanged = updated.ageEstimate != _persona.ageEstimate || updated.personality != _persona.personality;
     _persona = updated;
     if (!promptChanged) return;
-    final history = _session.history.toList();
-    final priorTurns = history.length > 2 ? history.sublist(2) : const <Content>[];
     _session = _createSession(
       updated,
+      ai: _aiInstance,
+      modelName: _modelName,
       photo: _photo,
       mimeType: _mimeType,
       extraSystemContext: _extraSystemContext,
-      priorTurns: priorTurns,
+      priorTurns: _priorTurns(),
     );
   }
 
-  /// Streams reply text chunks for [message].
-  Stream<String> reply(String message) {
-    final clock = Stopwatch()..start();
-    var chunks = 0;
-    return _session
-        .sendMessageStream(Content.text(message))
-        .timeout(_replyStall)
-        .map((r) => r.text ?? '')
-        .where((t) => t.isNotEmpty)
-        .map((t) {
-      if (chunks++ == 0) debugPrint('timing chat first chunk: ${clock.elapsedMilliseconds} ms');
-      return t;
-    });
+  /// Streams reply text chunks for [message], automatically failing over to
+  /// backup models in [chatModels] if the active model hits a rate limit or
+  /// overload before emitting any text.
+  Stream<String> reply(String message) async* {
+    final tried = <String>{};
+    while (true) {
+      tried.add(_modelName);
+      final clock = Stopwatch()..start();
+      var emitted = false;
+      try {
+        await for (final r in _session.sendMessageStream(Content.text(message)).timeout(_replyStall)) {
+          final t = r.text ?? '';
+          if (t.isEmpty) continue;
+          if (!emitted) debugPrint('timing chat ($_modelName) first chunk: ${clock.elapsedMilliseconds} ms');
+          emitted = true;
+          yield t;
+        }
+        return;
+      } catch (e) {
+        _noteBackendError(_aiInstance, e);
+        final nextModel = chatModels.where((m) => !tried.contains(m)).firstOrNull;
+        if (emitted || nextModel == null) rethrow;
+        debugPrint('Chat $_modelName failed ($e); failing over to $nextModel');
+        _modelName = nextModel;
+        final isPrimary = nextModel == chatModels.first;
+        _chatBackend = (_aiInstance, nextModel, isPrimary ? null : DateTime.now().add(_fallbackTtl));
+        _session = _createSession(
+          _persona,
+          ai: _aiInstance,
+          modelName: nextModel,
+          photo: _photo,
+          mimeType: _mimeType,
+          extraSystemContext: _extraSystemContext,
+          priorTurns: _priorTurns(),
+        );
+      }
+    }
   }
 }
 
