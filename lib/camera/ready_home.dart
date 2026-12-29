@@ -173,9 +173,9 @@ class ReadyHome extends StatelessWidget {
                       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
                     ),
                     onPressed: onMeet,
-                    icon: const Icon(Icons.forum_rounded, size: 20),
+                    icon: const Icon(Icons.groups_rounded, size: 22),
                     label: const Text(
-                      'Let two objects meet',
+                      'Start a group chat',
                       style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                     ),
                   ),
@@ -231,7 +231,7 @@ class ReadyHome extends StatelessWidget {
   }
 }
 
-/// Bottom sheet for choosing any two saved objects to meet and talk.
+/// Bottom sheet for choosing 2 to 4 saved objects for a group chat.
 class MeetPickerSheet extends StatefulWidget {
   const MeetPickerSheet({super.key, required this.objects});
   final List<SavedObject> objects;
@@ -241,6 +241,7 @@ class MeetPickerSheet extends StatefulWidget {
 }
 
 class _MeetPickerSheetState extends State<MeetPickerSheet> {
+  static const _maxParticipants = 4;
   final _selected = <SavedObject>[];
 
   void _toggle(SavedObject obj) {
@@ -248,16 +249,17 @@ class _MeetPickerSheetState extends State<MeetPickerSheet> {
     setState(() {
       if (_selected.contains(obj)) {
         _selected.remove(obj);
-      } else if (_selected.length < 2) {
+      } else if (_selected.length < _maxParticipants) {
         _selected.add(obj);
       } else {
-        _selected[1] = obj;
+        _selected[_maxParticipants - 1] = obj;
       }
     });
   }
 
   @override
   Widget build(BuildContext context) {
+    final ready = _selected.length >= 2;
     return SafeArea(
       child: Padding(
         padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
@@ -266,24 +268,25 @@ class _MeetPickerSheetState extends State<MeetPickerSheet> {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             const Text(
-              'Pick two objects to meet',
+              'Pick 2 to 4 objects',
               style: TextStyle(fontFamily: voiceFont, fontSize: 26, color: Palette.bone),
             ),
             const SizedBox(height: 4),
             const Text(
-              'They’ll hover side-by-side and talk to each other in their own voices.',
+              'They’ll hover together and debate, roast, and banter in their own distinct voices.',
               style: TextStyle(fontSize: 14, color: Palette.muted),
             ),
             const SizedBox(height: 14),
             ConstrainedBox(
-              constraints: const BoxConstraints(maxHeight: 260),
+              constraints: const BoxConstraints(maxHeight: 280),
               child: ListView.separated(
                 shrinkWrap: true,
                 itemCount: widget.objects.length,
                 separatorBuilder: (_, _) => const SizedBox(height: 8),
                 itemBuilder: (context, i) {
                   final obj = widget.objects[i];
-                  final picked = _selected.contains(obj);
+                  final order = _selected.indexOf(obj);
+                  final picked = order >= 0;
                   final accent = Palette.accent(obj.persona.category);
                   return Material(
                     color: picked ? Color.alphaBlend(accent.withValues(alpha: 0.22), Palette.inkRaised) : Palette.inkRaised,
@@ -319,10 +322,23 @@ class _MeetPickerSheetState extends State<MeetPickerSheet> {
                                 ],
                               ),
                             ),
-                            Icon(
-                              picked ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded,
-                              color: picked ? accent : Palette.muted,
-                            ),
+                            if (picked)
+                              Container(
+                                width: 26,
+                                height: 26,
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(color: accent, shape: BoxShape.circle),
+                                child: Text(
+                                  '${order + 1}',
+                                  style: const TextStyle(
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w700,
+                                    color: Palette.ink,
+                                  ),
+                                ),
+                              )
+                            else
+                              const Icon(Icons.radio_button_unchecked_rounded, color: Palette.muted),
                           ],
                         ),
                       ),
@@ -337,14 +353,14 @@ class _MeetPickerSheetState extends State<MeetPickerSheet> {
               height: 52,
               child: TextButton(
                 style: TextButton.styleFrom(
-                  backgroundColor: _selected.length == 2 ? Palette.bone : Palette.inkLine,
-                  foregroundColor: _selected.length == 2 ? Palette.ink : Palette.muted,
+                  backgroundColor: ready ? Palette.bone : Palette.inkLine,
+                  foregroundColor: ready ? Palette.ink : Palette.muted,
                   shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
                 ),
-                onPressed: _selected.length == 2 ? () => Navigator.pop(context, (_selected[0], _selected[1])) : null,
+                onPressed: ready ? () => Navigator.pop(context, List<SavedObject>.of(_selected)) : null,
                 child: Text(
-                  _selected.length == 2
-                      ? 'Start ${_selected[0].persona.characterName} & ${_selected[1].persona.characterName}'
+                  ready
+                      ? 'Start Group Chat (${_selected.length})'
                       : 'Select ${2 - _selected.length} more',
                   style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
                 ),

@@ -483,4 +483,20 @@ void main() {
       expect(Persona.fromJson(p.toJson()).speakStyle, style);
     }
   });
+
+  test('Group voice assignment gives every participant a unique YarnGPT voice', () {
+    final base = parsePersona(_caseJson);
+    final squad = <Persona>[
+      base.copyWith(voiceName: 'Puck', voiceDirection: 'youthful upbeat'),
+      base.copyWith(voiceName: 'Puck', voiceDirection: 'youthful upbeat'),
+      base.copyWith(voiceName: 'Puck', voiceDirection: 'youthful upbeat'),
+      base.copyWith(voiceName: 'Kore', voiceDirection: 'bright youthful'),
+    ];
+    final assigned = YarnTts.assignUniqueVoices(squad);
+    expect(assigned, hasLength(4));
+    expect(assigned.toSet(), hasLength(4));
+
+    final khaya = KhayaTts.assignDistinctSpeakers(squad.sublist(0, 3));
+    expect(khaya.toSet(), hasLength(3));
+  });
 }

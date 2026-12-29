@@ -195,6 +195,11 @@ class Voice implements Speaker {
   int _clipCounter = 0;
   Persona? _persona;
 
+  /// Optional per-turn overrides used in Group Chat so every participant gets
+  /// a strictly unique YarnGPT / Khaya speaker.
+  String? yarnVoiceOverride;
+  String? khayaSpeakerOverride;
+
   final speaking = ValueNotifier(false);
 
   /// Name of the voice engine currently speaking (e.g. `YarnGPT`, `Khaya AI`,
@@ -247,7 +252,9 @@ class Voice implements Speaker {
     final plain = displayText(line).trim();
     if (persona == null || text.isEmpty) return;
     final gen = _generation;
-    _queue.add(_synthesizeBest(text, plain, persona, gen));
+    final yarnVoice = yarnVoiceOverride;
+    final khayaSpeaker = khayaSpeakerOverride;
+    _queue.add(_synthesizeBest(text, plain, persona, gen, yarnVoice: yarnVoice, khayaSpeaker: khayaSpeaker));
     if (!_draining) _drain(gen);
   }
 
@@ -255,13 +262,20 @@ class Voice implements Speaker {
   /// - Ghanaian local languages (Twi, Ga, Ewe, Dagbani, Fante): Khaya AI first -> Gemini -> Android HD TTS.
   /// - Ghanaian/Nigerian Pidgin: YarnGPT first -> Gemini -> Khaya AI -> Android HD TTS.
   /// - English: Gemini TTS first -> Android HD TTS.
-  Future<_QueuedSpeech?> _synthesizeBest(String text, String plain, Persona persona, int generation) async {
+  Future<_QueuedSpeech?> _synthesizeBest(
+    String text,
+    String plain,
+    Persona persona,
+    int generation, {
+    String? yarnVoice,
+    String? khayaSpeaker,
+  }) async {
     bool cancelled() => generation != _generation;
     if (cancelled()) return null;
     final style = persona.speakStyle;
     if (style.isGhanaianLocal && KhayaTts.isConfigured && plain.isNotEmpty) {
       try {
-        final speech = await KhayaTts.synthesize(plain, persona);
+        final speech = await KhayaTts.synthesize(plain, persona, speakerOverride: khayaSpeaker);
         return cancelled() ? null : _QueuedSpeech.clip(speech, engine: 'Khaya AI');
       } catch (e) {
         if (cancelled()) return null;
@@ -270,7 +284,12 @@ class Voice implements Speaker {
     }
     if (style.isPidgin && YarnTts.isConfigured && plain.isNotEmpty) {
       try {
-        final speech = await YarnTts.synthesize(plain, persona, isCancelled: cancelled);
+        final speech = await YarnTts.synthesize(
+          plain,
+          persona,
+          voiceOverride: yarnVoice,
+          isCancelled: cancelled,
+        );
         return cancelled() ? null : _QueuedSpeech.clip(speech, engine: 'YarnGPT');
       } catch (e) {
         if (cancelled()) return null;
@@ -287,7 +306,7 @@ class Voice implements Speaker {
     }
     if (style.isPidgin && KhayaTts.isConfigured && plain.isNotEmpty) {
       try {
-        final speech = await KhayaTts.synthesize(plain, persona);
+        final speech = await KhayaTts.synthesize(plain, persona, speakerOverride: khayaSpeaker);
         return cancelled() ? null : _QueuedSpeech.clip(speech, engine: 'Khaya AI');
       } catch (e) {
         if (cancelled()) return null;

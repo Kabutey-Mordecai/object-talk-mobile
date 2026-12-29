@@ -315,21 +315,18 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     HapticFeedback.selectionClick();
     await _voice.stop();
     if (!mounted) return;
-    final picked = await showModalBottomSheet<(SavedObject, SavedObject)>(
+    final picked = await showModalBottomSheet<List<SavedObject>>(
       context: context,
       backgroundColor: Palette.ink,
       showDragHandle: true,
       builder: (sheetContext) => MeetPickerSheet(objects: _saved),
     );
-    if (picked == null || !mounted) return;
-    final [first, second] = await Future.wait([
-      _store.hydrate(picked.$1),
-      _store.hydrate(picked.$2),
-    ]);
+    if (picked == null || picked.length < 2 || !mounted) return;
+    final hydrated = await Future.wait(picked.map(_store.hydrate));
     if (!mounted) return;
     await Navigator.push(
       context,
-      MaterialPageRoute<void>(builder: (_) => MeetScreen(first: first, second: second)),
+      MaterialPageRoute<void>(builder: (_) => MeetScreen(participants: hydrated)),
     );
   }
 

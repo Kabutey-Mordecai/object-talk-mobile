@@ -9,74 +9,77 @@ import 'package:flutter_thinking_orbs/flutter_thinking_orbs.dart';
 import '../ai/gemini.dart';
 import '../ai/persona.dart';
 import '../storage/object_store.dart';
+import '../ui/quote_card.dart';
 import '../ui/theme.dart';
 import '../vision/cutout.dart';
+import '../voice/khaya_tts.dart';
 import '../voice/voice.dart';
+import '../voice/yarn_tts.dart';
 
-class _MeetTurn {
-  _MeetTurn({required this.speakerIndex, required this.text, this.streaming = false});
+class _GroupTurn {
+  _GroupTurn({required this.speakerIndex, required this.text, this.streaming = false});
 
-  /// 0 = first object, 1 = second object, -1 = human director nudge.
+  /// 0..N-1 = participant index, -1 = human host nudge.
   final int speakerIndex;
   String text;
   bool streaming;
 }
 
-/// Stage where two scanned objects hover side-by-side and talk to each other
-/// in their own Gemini voices while you listen or toss in topics.
+/// Group chat stage where 2 to 4 scanned objects hover together and banter,
+/// form alliances, roast each other, and debate in distinct voices while you
+/// moderate via voice, text, or by tapping any object to pass the mic.
 class MeetScreen extends StatefulWidget {
-  const MeetScreen({super.key, required this.first, required this.second});
+  const MeetScreen({super.key, required this.participants});
 
-  final SavedObject first;
-  final SavedObject second;
+  final List<SavedObject> participants;
 
   @override
   State<MeetScreen> createState() => _MeetScreenState();
 }
 
 class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateMixin {
+  static const _maxAutoTurns = 12;
+
   final _voice = Voice();
   final _speech = SpeechInput();
   final _nudgeController = TextEditingController();
-  final _turns = <_MeetTurn>[];
+  final _turns = <_GroupTurn>[];
 
-  late Persona _personaA = widget.first.persona;
-  late Persona _personaB = widget.second.persona;
-  late final PersonaChat _chatA;
-  late final PersonaChat _chatB;
+  late final List<Persona> _personas = widget.participants.map((p) => p.persona).toList();
+  late final List<String> _yarnVoices = YarnTts.assignUniqueVoices(_personas);
+  late final List<String> _khayaSpeakers = KhayaTts.assignDistinctSpeakers(_personas);
+  late final List<PersonaChat> _chats;
   late final Ticker _ticker;
   final _stageTick = ValueNotifier<int>(0);
-  SpeakStyle? _sharedStyle;
-
-  Persona _persona(int i) => i == 0 ? _personaA : _personaB;
 
   Duration _elapsed = Duration.zero;
   double _voiceLevel = 0;
   int _activeSpeaker = 0;
   int _nextSpeaker = 0;
+  int? _forcedNextSpeaker;
+  int _autoTurnsSinceHuman = 0;
   bool _generating = false;
   bool _autoPlay = true;
+  bool _autoPausedByLimit = false;
   bool _waitingForSpeech = false;
   bool _disposed = false;
   String? _pendingNudge;
+  SpeakStyle? _sharedStyle;
 
-  SavedObject _obj(int i) => i == 0 ? widget.first : widget.second;
+  int get _count => widget.participants.length;
 
   @override
   void initState() {
     super.initState();
-    _chatA = PersonaChat(
-      widget.first.persona,
-      photo: widget.first.chatPhoto,
-      mimeType: 'image/png',
-      extraSystemContext: _meetContext(widget.second.persona),
-    );
-    _chatB = PersonaChat(
-      widget.second.persona,
-      photo: widget.second.chatPhoto,
-      mimeType: 'image/png',
-      extraSystemContext: _meetContext(widget.first.persona),
-    );
+    _chats = [
+      for (var i = 0; i < _count; i++)
+        PersonaChat(
+          _personas[i],
+          photo: widget.participants[i].chatPhoto,
+          mimeType: 'image/png',
+          extraSystemContext: _groupContext(i),
+        ),
+    ];
     _voice.speaking.addListener(_onSpeakingChanged);
     _ticker = createTicker((elapsed) {
       if (!mounted) return;
@@ -85,25 +88,31 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
       _stageTick.value++;
     })
       ..start();
-    // Kick off the first exchange right away.
     unawaited(_runNextTurn());
   }
 
-  static const _quickTopics = [
-    'Roast each other!',
-    'Who is more useful?',
-    'Who is the favorite?',
-    'Drop a hot take!',
+  static const _partyModes = <({String label, String prompt})>[
+    (label: 'Roast Circle', prompt: 'Everyone gang up and playfully roast one object in the room!'),
+    (label: 'House Courtroom', prompt: 'Put one object on trial for being the laziest in the house!'),
+    (label: 'Who’s the Favorite?', prompt: 'Debate who the human actually loves most!'),
+    (label: 'Drop a Secret', prompt: 'Reveal an embarrassing secret about what you have seen in this house!'),
   ];
 
-  static String _meetContext(Persona other) => '''
-SPECIAL MOMENT — YOU JUST MET ANOTHER OBJECT:
-You are face-to-face with ${other.characterName}, a ${other.identifiedAs} (${other.description}).
-Treat this like two lively, opinionated friends (or friendly rivals) bantering in real life:
-- Laugh, tease, playfully ragebait ${other.characterName} with cheeky hot takes, brag about your own life, and debate who has the harder job or deserves more respect from your human.
-- Build on what ${other.characterName} just said ("Yes, and…" or playful pushback) — never sound stiff or overly polite.
-- Keep it lighthearted, witty, and genuinely funny (2 to 4 expressive spoken sentences, plain spoken text, no markdown, no name prefix).
+  String _groupContext(int selfIndex) {
+    final others = <String>[];
+    for (var i = 0; i < _count; i++) {
+      if (i == selfIndex) continue;
+      final p = _personas[i];
+      others.add('${p.characterName} (${p.identifiedAs}: ${p.description})');
+    }
+    return '''
+SPECIAL MOMENT — GROUP CHAT WITH OTHER OBJECTS IN THE ROOM:
+You are hanging out live with ${others.join('; ')}.
+Treat this like a lively, hilarious group of friends / friendly rivals bantering in real life:
+- React to what the others in the room just said — form cheeky alliances, playfully ragebait or roast someone by name, defend yourself, or jump in with a hot take.
+- Keep it witty, warm, and genuinely funny (2 to 3 punchy spoken sentences, plain spoken text, no markdown, no name prefix).
 ''';
+  }
 
   @override
   void dispose() {
@@ -122,8 +131,15 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
     if (!_voice.speaking.value && _waitingForSpeech) {
       _waitingForSpeech = false;
       if (_autoPlay && !_generating) {
-        // Natural conversational beat before the other object replies.
-        Future<void>.delayed(const Duration(milliseconds: 1100), () {
+        if (_autoTurnsSinceHuman >= _maxAutoTurns) {
+          setState(() {
+            _autoPlay = false;
+            _autoPausedByLimit = true;
+          });
+          return;
+        }
+        // Calm 1.3 s conversational beat so 3–4 objects respect free-tier RPM.
+        Future<void>.delayed(const Duration(milliseconds: 1300), () {
           if (!_disposed && mounted && _autoPlay && !_generating && !_voice.isBusy) {
             unawaited(_runNextTurn());
           }
@@ -132,21 +148,33 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
     }
   }
 
+  String _recentTranscript(int excludingSpeaker) {
+    final recent = _turns.where((t) => t.text.trim().isNotEmpty).toList();
+    if (recent.isEmpty) return '';
+    final slice = recent.length > 6 ? recent.sublist(recent.length - 6) : recent;
+    return slice.map((t) {
+      if (t.speakerIndex < 0) return 'Human host: "${t.text}"';
+      final p = _personas[t.speakerIndex];
+      final tag = t.speakerIndex == excludingSpeaker ? '${p.characterName} (you)' : '${p.characterName} (${p.identifiedAs})';
+      return '$tag: "${t.text}"';
+    }).join('\n');
+  }
+
   Future<void> _runNextTurn() async {
     if (_generating || _disposed) return;
-    final speakerIdx = _nextSpeaker;
-    final otherIdx = 1 - speakerIdx;
-    final speakerPersona = _persona(speakerIdx);
-    final otherPersona = _persona(otherIdx);
-    final chat = speakerIdx == 0 ? _chatA : _chatB;
+    final speakerIdx = _forcedNextSpeaker ?? _nextSpeaker;
+    _forcedNextSpeaker = null;
 
-    final lastOtherLine = _turns.lastWhere(
-      (t) => t.speakerIndex == otherIdx && t.text.trim().isNotEmpty,
-      orElse: () => _MeetTurn(speakerIndex: -1, text: ''),
-    );
+    final speakerPersona = _personas[speakerIdx];
+    final chat = _chats[speakerIdx];
+    final othersNames = [
+      for (var i = 0; i < _count; i++)
+        if (i != speakerIdx) _personas[i].characterName,
+    ].join(', ');
 
     final nudge = _pendingNudge;
     _pendingNudge = null;
+    final transcript = _recentTranscript(speakerIdx);
 
     final langRule = speakerPersona.speakStyle == SpeakStyle.english
         ? ''
@@ -154,20 +182,22 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
 
     final String prompt;
     if (nudge != null && nudge.isNotEmpty) {
-      prompt = 'The human holding the phone just said to you both: "$nudge". '
-          'Respond in character to ${otherPersona.characterName}!$langRule';
-    } else if (lastOtherLine.text.isEmpty) {
-      prompt = 'You just noticed ${otherPersona.characterName} (a ${otherPersona.identifiedAs}) hovering right next to you! '
-          'Introduce yourself and start a fun conversation with them.$langRule';
+      prompt = transcript.isEmpty
+          ? 'The human host just threw a topic to the group ($othersNames and you): "$nudge". Kick off the reaction in character!$langRule'
+          : 'Recent group chat:\n$transcript\n\nThe human host just said: "$nudge". Jump in and reply in character!$langRule';
+    } else if (transcript.isEmpty) {
+      prompt = 'You just noticed $othersNames hovering right next to you in a group chat! '
+          'Introduce yourself and kick off a fun, cheeky conversation with the room.$langRule';
     } else {
-      prompt = '${otherPersona.characterName} just said to you: "${lastOtherLine.text}"\n'
-          'Reply directly to ${otherPersona.characterName} in character.$langRule';
+      prompt = 'Here is what the room just said:\n$transcript\n\n'
+          'Jump in as ${speakerPersona.characterName} — react directly to them in character!$langRule';
     }
 
-    final turn = _MeetTurn(speakerIndex: speakerIdx, text: '', streaming: true);
+    final turn = _GroupTurn(speakerIndex: speakerIdx, text: '', streaming: true);
     setState(() {
       _generating = true;
       _activeSpeaker = speakerIdx;
+      _autoPausedByLimit = false;
       _turns.add(turn);
     });
 
@@ -179,7 +209,7 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
         setState(() => turn.text = displayText(raw.toString()));
       }
     } catch (e) {
-      debugPrint('Meet turn failed: $e');
+      debugPrint('Group turn failed: $e');
       if (mounted && turn.text.isEmpty) {
         setState(() => turn.text = 'Hold on, I lost my train of thought.');
       }
@@ -188,15 +218,14 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
         setState(() {
           turn.streaming = false;
           _generating = false;
-          _nextSpeaker = otherIdx;
+          _nextSpeaker = (speakerIdx + 1) % _count;
+          _autoTurnsSinceHuman++;
         });
         final spoken = raw.toString().trim();
         if (spoken.isNotEmpty) {
-          _voice.persona = speakerPersona;
-          _waitingForSpeech = true;
-          _voice.enqueue(spoken);
+          _speakAs(speakerIdx, spoken, triggerNext: true);
           // Safety fallback only if Voice completely finishes without speaking.
-          Future<void>.delayed(const Duration(seconds: 9), () {
+          Future<void>.delayed(const Duration(seconds: 10), () {
             if (!_disposed && mounted && _waitingForSpeech && !_voice.isBusy && _autoPlay && !_generating) {
               _waitingForSpeech = false;
               unawaited(_runNextTurn());
@@ -207,6 +236,53 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
     }
   }
 
+  void _speakAs(int speakerIdx, String text, {required bool triggerNext}) {
+    _voice
+      ..persona = _personas[speakerIdx]
+      ..yarnVoiceOverride = _yarnVoices[speakerIdx]
+      ..khayaSpeakerOverride = _khayaSpeakers[speakerIdx];
+    _waitingForSpeech = triggerNext;
+    _voice.enqueue(text);
+  }
+
+  void _passMicTo(int index) {
+    if (_disposed || _generating) return;
+    HapticFeedback.selectionClick();
+    _voice.stop();
+    _waitingForSpeech = false;
+    _autoTurnsSinceHuman = 0;
+    _forcedNextSpeaker = index;
+    setState(() {
+      _activeSpeaker = index;
+      _autoPausedByLimit = false;
+    });
+    unawaited(_runNextTurn());
+  }
+
+  void _replayTurn(_GroupTurn turn) {
+    if (turn.speakerIndex < 0 || turn.streaming || turn.text.trim().isEmpty) return;
+    HapticFeedback.selectionClick();
+    _voice.stop();
+    _waitingForSpeech = false;
+    setState(() => _activeSpeaker = turn.speakerIndex);
+    _speakAs(turn.speakerIndex, turn.text, triggerNext: false);
+  }
+
+  Future<void> _shareTurn(_GroupTurn turn) async {
+    if (turn.speakerIndex < 0 || turn.streaming || turn.text.trim().isEmpty) return;
+    HapticFeedback.mediumImpact();
+    final idx = turn.speakerIndex;
+    try {
+      await shareQuoteCard(
+        persona: _personas[idx],
+        quote: turn.text,
+        cutout: widget.participants[idx].cutout,
+      );
+    } catch (e) {
+      debugPrint('Share quote failed: $e');
+    }
+  }
+
   void _sendNudge([String? spoken]) {
     final text = (spoken ?? _nudgeController.text).trim();
     if (text.isEmpty) return;
@@ -214,8 +290,10 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
     if (spoken == null) _nudgeController.clear();
     _voice.stop();
     _waitingForSpeech = false;
+    _autoTurnsSinceHuman = 0;
     setState(() {
-      _turns.add(_MeetTurn(speakerIndex: -1, text: text));
+      _autoPausedByLimit = false;
+      _turns.add(_GroupTurn(speakerIndex: -1, text: text));
       _pendingNudge = text;
     });
     if (!_generating) unawaited(_runNextTurn());
@@ -237,23 +315,31 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
     }
   }
 
-  void _setBothLanguage(SpeakStyle style) {
+  void _setAllLanguage(SpeakStyle style) {
     HapticFeedback.selectionClick();
     _voice.stop();
     _waitingForSpeech = false;
+    _autoTurnsSinceHuman = 0;
     setState(() {
       _sharedStyle = style;
-      _personaA = _personaA.copyWith(speakStyle: style);
-      _personaB = _personaB.copyWith(speakStyle: style);
+      _autoPausedByLimit = false;
+      for (var i = 0; i < _count; i++) {
+        _personas[i] = _personas[i].copyWith(speakStyle: style);
+        _chats[i].updatePersona(_personas[i]);
+      }
     });
-    _chatA.updatePersona(_personaA);
-    _chatB.updatePersona(_personaB);
     if (_autoPlay && !_generating) unawaited(_runNextTurn());
   }
 
   void _toggleAutoPlay() {
     HapticFeedback.selectionClick();
-    setState(() => _autoPlay = !_autoPlay);
+    setState(() {
+      _autoPlay = !_autoPlay;
+      if (_autoPlay) {
+        _autoTurnsSinceHuman = 0;
+        _autoPausedByLimit = false;
+      }
+    });
     if (!_autoPlay) {
       _voice.stop();
       _waitingForSpeech = false;
@@ -262,11 +348,46 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
     }
   }
 
+  String get _roomTitle {
+    if (_count == 2) return '${_personas[0].characterName} & ${_personas[1].characterName}';
+    return '${_personas[0].characterName}, ${_personas[1].characterName} +${_count - 2}';
+  }
+
+  Widget _buildStage(bool still) {
+    final secs = _elapsed.inMicroseconds / 1e6;
+    Widget actor(int i) {
+      final obj = widget.participants[i];
+      final accent = Palette.accent(_personas[i].category);
+      return Expanded(
+        child: _GroupActor(
+          object: obj,
+          persona: _personas[i],
+          accent: accent,
+          compact: _count >= 3,
+          active: _activeSpeaker == i,
+          speaking: _activeSpeaker == i && _voice.speaking.value,
+          voiceLevel: _activeSpeaker == i ? _voiceLevel : 0,
+          bob: still ? 0 : math.sin((secs + i * 0.9) * 2 * math.pi / (3.1 + i * 0.15)) * 6,
+          onTap: () => _passMicTo(i),
+        ),
+      );
+    }
+
+    if (_count <= 3) {
+      return Row(children: [for (var i = 0; i < _count; i++) actor(i)]);
+    }
+    return Column(
+      children: [
+        Expanded(child: Row(children: [actor(0), actor(1)])),
+        Expanded(child: Row(children: [actor(2), actor(3)])),
+      ],
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final accentA = Palette.accent(widget.first.persona.category);
-    final accentB = Palette.accent(widget.second.persona.category);
     final still = MediaQuery.disableAnimationsOf(context);
+    final stageHeight = MediaQuery.sizeOf(context).height * (_count == 4 ? 0.34 : 0.28);
 
     return Scaffold(
       backgroundColor: Palette.ink,
@@ -275,7 +396,7 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
           children: [
             // Top bar
             Padding(
-              padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+              padding: const EdgeInsets.fromLTRB(8, 8, 12, 4),
               child: Row(
                 children: [
                   IconButton(
@@ -284,17 +405,32 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
                     tooltip: 'Back',
                   ),
                   Expanded(
-                    child: Text(
-                      '${widget.first.persona.characterName} & ${widget.second.persona.characterName}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: const TextStyle(fontFamily: voiceFont, fontSize: 22, color: Palette.bone),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Text(
+                          _roomTitle,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontFamily: voiceFont, fontSize: 21, color: Palette.bone),
+                        ),
+                        ValueListenableBuilder<String>(
+                          valueListenable: _voice.activeEngine,
+                          builder: (_, engine, _) => Text(
+                            engine.isEmpty ? 'Tap any object to pass the mic' : 'Tap to pass mic · $engine',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 11, color: Palette.muted),
+                          ),
+                        ),
+                      ],
                     ),
                   ),
                   PopupMenuButton<SpeakStyle>(
-                    tooltip: 'Set conversation language for both objects',
+                    tooltip: 'Set conversation language for everyone',
                     color: Palette.inkRaised,
-                    onSelected: _setBothLanguage,
+                    onSelected: _setAllLanguage,
                     itemBuilder: (_) => [
                       for (final s in SpeakStyle.values)
                         PopupMenuItem<SpeakStyle>(
@@ -317,7 +453,7 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
                       child: Row(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          const Icon(Icons.translate_rounded, size: 16, color: Palette.bone),
+                          const Icon(Icons.translate_rounded, size: 15, color: Palette.bone),
                           const SizedBox(width: 4),
                           Text(
                             _sharedStyle?.label ?? 'Lang',
@@ -336,238 +472,206 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
                     ),
                     onPressed: _toggleAutoPlay,
                     icon: Icon(_autoPlay ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 18),
-                    label: Text(_autoPlay ? 'Pause' : 'Resume', style: const TextStyle(fontSize: 13)),
+                    label: Text(
+                      _autoPlay ? 'Pause' : (_autoPausedByLimit ? 'Keep going' : 'Resume'),
+                      style: const TextStyle(fontSize: 12),
+                    ),
                   ),
                 ],
               ),
             ),
 
-            // Side-by-side hovering object stage (rebuilds only this band at 60fps)
+            // Hovering N-object stage (rebuilds only this band at 60fps)
             SizedBox(
-              height: MediaQuery.sizeOf(context).height * 0.30,
+              height: stageHeight,
               child: ValueListenableBuilder<int>(
                 valueListenable: _stageTick,
-                builder: (context, _, _) {
-                  final secs = _elapsed.inMicroseconds / 1e6;
-                  return Row(
-                    children: [
-                      Expanded(
-                        child: _MeetActor(
-                          object: widget.first,
-                          accent: accentA,
-                          active: _activeSpeaker == 0,
-                          speaking: _activeSpeaker == 0 && _voice.speaking.value,
-                          voiceLevel: _activeSpeaker == 0 ? _voiceLevel : 0,
-                          bob: still ? 0 : math.sin(secs * 2 * math.pi / 3.2) * 7,
+                builder: (_, _, _) => _buildStage(still),
+              ),
+            ),
+
+            // Group transcript (tap any bubble to replay, long-press to share)
+            Expanded(
+              child: ListView.builder(
+                reverse: true,
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+                itemCount: _turns.length,
+                itemBuilder: (context, i) {
+                  final turn = _turns[_turns.length - 1 - i];
+                  if (turn.speakerIndex == -1) {
+                    return Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 6),
+                      child: Center(
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                          decoration: BoxDecoration(
+                            color: Palette.inkLine,
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            'You: ${turn.text}',
+                            style: const TextStyle(fontSize: 13, color: Palette.bone),
+                          ),
                         ),
                       ),
-                      Expanded(
-                        child: _MeetActor(
-                          object: widget.second,
-                          accent: accentB,
-                          active: _activeSpeaker == 1,
-                          speaking: _activeSpeaker == 1 && _voice.speaking.value,
-                          voiceLevel: _activeSpeaker == 1 ? _voiceLevel : 0,
-                          bob: still ? 0 : math.sin((secs + 1.4) * 2 * math.pi / 3.4) * 7,
+                    );
+                  }
+                  final p = _personas[turn.speakerIndex];
+                  final accent = Palette.accent(p.category);
+                  final alignRight = turn.speakerIndex.isOdd;
+                  final waiting = turn.streaming && turn.text.trim().isEmpty;
+                  return Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 5),
+                    child: Align(
+                      alignment: alignRight ? Alignment.centerRight : Alignment.centerLeft,
+                      child: ConstrainedBox(
+                        constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.80),
+                        child: Material(
+                          color: Palette.inkRaised,
+                          borderRadius: BorderRadius.circular(18),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(18),
+                            onTap: () => _replayTurn(turn),
+                            onLongPress: () => _shareTurn(turn),
+                            child: Container(
+                              padding: const EdgeInsets.fromLTRB(14, 9, 14, 10),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(18),
+                                border: Border.all(color: accent.withValues(alpha: 0.35)),
+                              ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Text(
+                                        '${p.characterName} · ${p.speakStyle.label}',
+                                        style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: accent),
+                                      ),
+                                    ],
+                                  ),
+                                  const SizedBox(height: 3),
+                                  if (waiting)
+                                    const ThinkingOrb(state: OrbState.composing, size: 22, theme: OrbTheme.dark)
+                                  else
+                                    Text(
+                                      turn.text,
+                                      style: const TextStyle(
+                                        fontFamily: voiceFont,
+                                        fontSize: 17,
+                                        height: 1.32,
+                                        color: Palette.bone,
+                                      ),
+                                    ),
+                                ],
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                    ],
+                    ),
                   );
                 },
               ),
             ),
 
-            // Transcript
-            Expanded(
-              child: DecoratedBox(
-                decoration: const BoxDecoration(
-                  color: Palette.inkRaised,
-                  borderRadius: BorderRadius.vertical(top: Radius.circular(24)),
-                ),
-                child: Column(
+            // 1-tap Group Party Mode chips
+            SizedBox(
+              height: 36,
+              child: ListView.separated(
+                scrollDirection: Axis.horizontal,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                itemCount: _partyModes.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 8),
+                itemBuilder: (_, i) {
+                  final mode = _partyModes[i];
+                  return ActionChip(
+                    backgroundColor: Palette.inkRaised,
+                    side: const BorderSide(color: Palette.inkLine),
+                    label: Text(mode.label, style: const TextStyle(fontSize: 12, color: Palette.bone)),
+                    onPressed: () => _sendNudge(mode.prompt),
+                  );
+                },
+              ),
+            ),
+            const SizedBox(height: 6),
+
+            // Human moderator voice + text composer
+            Padding(
+              padding: const EdgeInsets.fromLTRB(12, 0, 12, 12),
+              child: ValueListenableBuilder<bool>(
+                valueListenable: _speech.listening,
+                builder: (context, listening, _) => Row(
                   children: [
                     Expanded(
-                      child: ListView.builder(
-                        reverse: true,
-                        padding: const EdgeInsets.fromLTRB(14, 14, 14, 10),
-                        itemCount: _turns.length,
-                        itemBuilder: (context, i) {
-                          final turn = _turns[_turns.length - 1 - i];
-                          if (turn.speakerIndex == -1) {
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 6),
-                              child: Center(
-                                child: DecoratedBox(
-                                  decoration: BoxDecoration(
-                                    color: Palette.ink,
-                                    borderRadius: BorderRadius.circular(12),
-                                  ),
-                                  child: Padding(
-                                    padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                                    child: Text(
-                                      'Topic: ${turn.text}',
-                                      style: const TextStyle(fontSize: 13, color: Palette.muted),
+                      child: Container(
+                        constraints: const BoxConstraints(minHeight: 46),
+                        padding: const EdgeInsets.symmetric(horizontal: 14),
+                        decoration: BoxDecoration(
+                          color: Palette.inkRaised,
+                          borderRadius: BorderRadius.circular(23),
+                          border: Border.all(color: listening ? Palette.bone.withValues(alpha: 0.4) : Palette.inkLine),
+                        ),
+                        child: listening
+                            ? ValueListenableBuilder<String>(
+                                valueListenable: _speech.transcript,
+                                builder: (_, words, _) => Align(
+                                  alignment: Alignment.centerLeft,
+                                  child: Text(
+                                    words.isEmpty ? 'Listening to you…' : words,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      fontSize: 15,
+                                      color: words.isEmpty ? Palette.muted : Palette.bone,
                                     ),
                                   ),
+                                ),
+                              )
+                            : TextField(
+                                controller: _nudgeController,
+                                textInputAction: TextInputAction.send,
+                                onSubmitted: (_) => _sendNudge(),
+                                style: const TextStyle(fontSize: 15, color: Palette.bone),
+                                decoration: const InputDecoration(
+                                  isDense: true,
+                                  border: InputBorder.none,
+                                  contentPadding: EdgeInsets.symmetric(vertical: 12),
+                                  hintText: 'Toss a topic to the group…',
+                                  hintStyle: TextStyle(color: Palette.muted),
                                 ),
                               ),
-                            );
-                          }
-                          final isFirst = turn.speakerIndex == 0;
-                          final obj = _obj(turn.speakerIndex);
-                          final accent = isFirst ? accentA : accentB;
-                          final waiting = turn.streaming && turn.text.trim().isEmpty;
-                          return Padding(
-                            padding: const EdgeInsets.symmetric(vertical: 5),
-                            child: Row(
-                              mainAxisAlignment: isFirst ? MainAxisAlignment.start : MainAxisAlignment.end,
-                              crossAxisAlignment: CrossAxisAlignment.end,
-                              children: [
-                                if (isFirst) ...[
-                                  _MiniCutout(cutout: obj.cutout, size: 28),
-                                  const SizedBox(width: 8),
-                                ],
-                                Flexible(
-                                  child: Container(
-                                    constraints: BoxConstraints(maxWidth: MediaQuery.sizeOf(context).width * 0.72),
-                                    padding: const EdgeInsets.fromLTRB(14, 9, 14, 10),
-                                    decoration: BoxDecoration(
-                                      color: Color.alphaBlend(accent.withValues(alpha: 0.16), Palette.ink),
-                                      borderRadius: BorderRadius.circular(18),
-                                    ),
-                                    child: Column(
-                                      crossAxisAlignment: CrossAxisAlignment.start,
-                                      children: [
-                                        Text(
-                                          obj.persona.characterName,
-                                          style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: accent),
-                                        ),
-                                        const SizedBox(height: 2),
-                                        waiting
-                                            ? const ThinkingOrb(state: OrbState.composing, size: 22, theme: OrbTheme.dark)
-                                            : Text(
-                                                turn.text,
-                                                style: const TextStyle(
-                                                  fontFamily: voiceFont,
-                                                  fontSize: 17,
-                                                  height: 1.32,
-                                                  color: Palette.bone,
-                                                ),
-                                              ),
-                                      ],
-                                    ),
-                                  ),
-                                ),
-                                if (!isFirst) ...[
-                                  const SizedBox(width: 8),
-                                  _MiniCutout(cutout: obj.cutout, size: 28),
-                                ],
-                              ],
-                            ),
-                          );
-                        },
                       ),
                     ),
-                    // Quick fun debate chips
-                    SizedBox(
-                      height: 38,
-                      child: ListView.separated(
-                        scrollDirection: Axis.horizontal,
-                        padding: const EdgeInsets.symmetric(horizontal: 12),
-                        itemCount: _quickTopics.length,
-                        separatorBuilder: (_, _) => const SizedBox(width: 8),
-                        itemBuilder: (context, i) => ActionChip(
-                          label: Text(_quickTopics[i], style: const TextStyle(fontSize: 12, color: Palette.bone)),
-                          backgroundColor: Palette.ink,
-                          side: const BorderSide(color: Palette.inkLine),
-                          visualDensity: VisualDensity.compact,
-                          onPressed: () => _sendNudge(_quickTopics[i]),
+                    const SizedBox(width: 8),
+                    Material(
+                      color: listening ? Palette.bone : Palette.inkRaised,
+                      shape: const CircleBorder(),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: _toggleMic,
+                        child: SizedBox.square(
+                          dimension: 46,
+                          child: Icon(
+                            listening ? Icons.stop_rounded : Icons.mic_rounded,
+                            color: listening ? Palette.ink : Palette.bone,
+                            size: 20,
+                          ),
                         ),
                       ),
                     ),
-                    // Nudge bar with voice mic + text input
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(12, 6, 12, 12),
-                      child: ValueListenableBuilder<bool>(
-                        valueListenable: _speech.listening,
-                        builder: (context, listening, _) => ValueListenableBuilder<TextEditingValue>(
-                          valueListenable: _nudgeController,
-                          builder: (context, value, _) {
-                            final hasText = value.text.trim().isNotEmpty;
-                            return Row(
-                              children: [
-                                Expanded(
-                                  child: listening
-                                      ? Container(
-                                          height: 44,
-                                          padding: const EdgeInsets.symmetric(horizontal: 14),
-                                          decoration: BoxDecoration(
-                                            color: Palette.ink,
-                                            borderRadius: BorderRadius.circular(22),
-                                          ),
-                                          child: ValueListenableBuilder<String>(
-                                            valueListenable: _speech.transcript,
-                                            builder: (context, heard, _) => Row(
-                                              children: [
-                                                const ThinkingOrb(state: OrbState.listening, size: 20, theme: OrbTheme.dark),
-                                                const SizedBox(width: 10),
-                                                Expanded(
-                                                  child: Text(
-                                                    heard.isEmpty ? 'Speak a topic for them…' : heard,
-                                                    maxLines: 1,
-                                                    overflow: TextOverflow.ellipsis,
-                                                    style: TextStyle(
-                                                      fontSize: 15,
-                                                      color: heard.isEmpty ? Palette.muted : Palette.bone,
-                                                    ),
-                                                  ),
-                                                ),
-                                              ],
-                                            ),
-                                          ),
-                                        )
-                                      : TextField(
-                                          controller: _nudgeController,
-                                          onSubmitted: (_) => _sendNudge(),
-                                          textInputAction: TextInputAction.send,
-                                          style: const TextStyle(fontSize: 15, color: Palette.bone),
-                                          cursorColor: Palette.bone,
-                                          decoration: InputDecoration(
-                                            hintText: 'Say or type a topic to debate…',
-                                            hintStyle: const TextStyle(color: Palette.muted),
-                                            filled: true,
-                                            fillColor: Palette.ink,
-                                            isDense: true,
-                                            contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                                            border: OutlineInputBorder(
-                                              borderRadius: BorderRadius.circular(22),
-                                              borderSide: BorderSide.none,
-                                            ),
-                                          ),
-                                        ),
-                                ),
-                                const SizedBox(width: 8),
-                                Material(
-                                  color: (listening || hasText) ? Palette.bone : Palette.ink,
-                                  shape: const CircleBorder(),
-                                  child: InkWell(
-                                    customBorder: const CircleBorder(),
-                                    onTap: listening ? _toggleMic : (hasText ? _sendNudge : _toggleMic),
-                                    child: SizedBox.square(
-                                      dimension: 44,
-                                      child: Icon(
-                                        listening
-                                            ? Icons.stop_rounded
-                                            : (hasText ? Icons.arrow_upward_rounded : Icons.mic_rounded),
-                                        color: (listening || hasText) ? Palette.ink : Palette.bone,
-                                        size: 20,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ],
-                            );
-                          },
+                    const SizedBox(width: 6),
+                    Material(
+                      color: Palette.bone,
+                      shape: const CircleBorder(),
+                      child: InkWell(
+                        customBorder: const CircleBorder(),
+                        onTap: () => _sendNudge(),
+                        child: const SizedBox.square(
+                          dimension: 46,
+                          child: Icon(Icons.arrow_upward_rounded, color: Palette.ink, size: 22),
                         ),
                       ),
                     ),
@@ -582,94 +686,97 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
   }
 }
 
-class _MeetActor extends StatelessWidget {
-  const _MeetActor({
+class _GroupActor extends StatelessWidget {
+  const _GroupActor({
     required this.object,
+    required this.persona,
     required this.accent,
+    required this.compact,
     required this.active,
     required this.speaking,
     required this.voiceLevel,
     required this.bob,
+    required this.onTap,
   });
 
   final SavedObject object;
+  final Persona persona;
   final Color accent;
+  final bool compact;
   final bool active;
   final bool speaking;
   final double voiceLevel;
   final double bob;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
-    final scale = active ? 1.04 : 0.90;
-    return AnimatedOpacity(
-      duration: const Duration(milliseconds: 260),
-      opacity: active ? 1.0 : 0.58,
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Expanded(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(14, 8, 14, 4),
-              child: Transform.translate(
-                offset: Offset(0, bob),
-                child: Transform(
-                  alignment: Alignment.bottomCenter,
-                  transform: Matrix4.identity()
-                    ..scaleByDouble((1 - 0.03 * voiceLevel) * scale, (1 + 0.07 * voiceLevel) * scale, 1, 1),
-                  child: object.cutout.masked
-                      ? Image.memory(object.cutout.png, fit: BoxFit.contain, gaplessPlayback: true)
-                      : ClipRRect(
-                          borderRadius: BorderRadius.circular(18),
-                          child: Image.memory(object.cutout.png, fit: BoxFit.contain, gaplessPlayback: true),
-                        ),
-                ),
-              ),
-            ),
-          ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.center,
+    final scale = active ? 1.0 + voiceLevel * 0.09 : 0.88;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: AnimatedOpacity(
+        duration: const Duration(milliseconds: 220),
+        opacity: active ? 1.0 : 0.56,
+        child: Padding(
+          padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 8, vertical: 2),
+          child: Column(
             children: [
-              Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  shape: BoxShape.circle,
-                  color: speaking ? accent : Palette.inkLine,
-                ),
-              ),
-              const SizedBox(width: 6),
-              Flexible(
-                child: Text(
-                  object.persona.characterName,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontFamily: voiceFont,
-                    fontSize: 18,
-                    color: active ? Palette.bone : Palette.muted,
+              Expanded(
+                child: Transform.translate(
+                  offset: Offset(0, bob),
+                  child: Transform.scale(
+                    scale: scale,
+                    child: _CutoutView(cutout: object.cutout, accent: accent, glowing: speaking),
                   ),
                 ),
               ),
+              const SizedBox(height: 3),
+              Text(
+                persona.characterName,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontFamily: voiceFont,
+                  fontSize: compact ? 15 : 18,
+                  color: active ? Palette.bone : Palette.muted,
+                ),
+              ),
+              Text(
+                speaking ? 'speaking…' : persona.speakStyle.label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 10, color: active ? accent : Palette.muted),
+              ),
             ],
           ),
-          const SizedBox(height: 6),
-        ],
+        ),
       ),
     );
   }
 }
 
-class _MiniCutout extends StatelessWidget {
-  const _MiniCutout({required this.cutout, required this.size});
+class _CutoutView extends StatelessWidget {
+  const _CutoutView({required this.cutout, required this.accent, required this.glowing});
   final Cutout cutout;
-  final double size;
+  final Color accent;
+  final bool glowing;
 
   @override
   Widget build(BuildContext context) {
-    final img = cutout.masked
-        ? Image.memory(cutout.png, fit: BoxFit.contain, gaplessPlayback: true)
-        : ClipOval(child: Image.memory(cutout.png, fit: BoxFit.cover, gaplessPlayback: true));
-    return SizedBox.square(dimension: size, child: Center(child: img));
+    return Container(
+      decoration: glowing
+          ? BoxDecoration(
+              shape: BoxShape.circle,
+              boxShadow: [BoxShadow(color: accent.withValues(alpha: 0.35), blurRadius: 24, spreadRadius: 2)],
+            )
+          : null,
+      child: cutout.masked
+          ? Image.memory(cutout.png, fit: BoxFit.contain, gaplessPlayback: true)
+          : ClipRRect(
+              borderRadius: BorderRadius.circular(18),
+              child: Image.memory(cutout.png, fit: BoxFit.cover, gaplessPlayback: true),
+            ),
+    );
   }
 }

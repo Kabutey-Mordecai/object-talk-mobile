@@ -77,10 +77,35 @@ class KhayaTts {
         .trim();
   }
 
+  static const _allSpeakers = ['female', 'male_low', 'male_high'];
+
+  /// Spreads group chat participants across Khaya's 3 native speakers
+  /// (`female`, `male_low`, `male_high`) so voices stay as distinct as possible.
+  static List<String> assignDistinctSpeakers(List<Persona> personas) {
+    final used = <String>{};
+    final out = <String>[];
+    for (var i = 0; i < personas.length; i++) {
+      final preferred = speakerForPersona(personas[i]);
+      if (used.add(preferred)) {
+        out.add(preferred);
+      } else {
+        final pick = _allSpeakers.where((s) => !used.contains(s)).firstOrNull ??
+            _allSpeakers[i % _allSpeakers.length];
+        used.add(pick);
+        out.add(pick);
+      }
+    }
+    return out;
+  }
+
   /// Synthesizes [text] in Ghanaian languages (Twi, Ga, Ewe, Dagbani, Fante) or
   /// Pidgin (`pcm`) via Khaya AI. Returns 16-bit mono PCM [Speech] ready for
   /// playback & loudness envelope.
-  static Future<Speech> synthesize(String text, Persona persona) async {
+  static Future<Speech> synthesize(
+    String text,
+    Persona persona, {
+    String? speakerOverride,
+  }) async {
     if (!isConfigured) throw StateError('KHAYA_API_KEY not configured');
     if (_creditsExhausted) throw StateError('Khaya AI monthly credits exhausted');
     if (_rateLimitedUntil != null && DateTime.now().isBefore(_rateLimitedUntil!)) {
@@ -91,7 +116,8 @@ class KhayaTts {
     final cleaned = _cleanForKhaya(text);
     if (cleaned.isEmpty) throw StateError('Empty text for Khaya TTS');
 
-    final speakerId = speakerForPersona(persona);
+    final speakerId =
+        (speakerOverride != null && speakerOverride.isNotEmpty) ? speakerOverride : speakerForPersona(persona);
     final clock = Stopwatch()..start();
     final client = HttpClient()..connectionTimeout = _timeout;
     try {

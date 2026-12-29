@@ -44,6 +44,12 @@ class YarnTts {
   static const _upbeatMaleVoices = ['tayo', 'jude', 'umar'];
   static const _matureFemaleVoices = ['regina', 'adaora', 'chinenye'];
   static const _youngFemaleVoices = ['mary', 'wura', 'idera', 'zainab'];
+  static const _allVoices = [
+    ..._upbeatMaleVoices,
+    ..._youngFemaleVoices,
+    ..._deepMaleVoices,
+    ..._matureFemaleVoices,
+  ];
 
   /// Deterministically maps a [Persona] to one of YarnGPT's expressive West
   /// African Pidgin voices, matching gender, age, and energy while keeping
@@ -61,11 +67,40 @@ class YarnTts {
     return pool[hash % pool.length];
   }
 
+  /// Assigns a strictly unique YarnGPT voice to every participant in a group
+  /// chat, matching each object's preferred age/gender pool first and falling
+  /// back to the next unused voice if a pool is already taken.
+  static List<String> assignUniqueVoices(List<Persona> personas) {
+    final used = <String>{};
+    final out = <String>[];
+    for (final p in personas) {
+      final preferred = voiceForPersona(p);
+      if (used.add(preferred)) {
+        out.add(preferred);
+        continue;
+      }
+      final desc = '${p.voiceDirection} ${p.ageEstimate}'.toLowerCase();
+      final isFemale = _femaleGeminiVoices.contains(p.voiceName);
+      final isOld = ['elderly', 'old', 'seventies', 'eighties', 'sixties', 'deep', 'gravelly', 'raspy', 'antique', 'mature']
+          .any(desc.contains);
+      final sameGenderPool = isFemale
+          ? (isOld ? [..._matureFemaleVoices, ..._youngFemaleVoices] : [..._youngFemaleVoices, ..._matureFemaleVoices])
+          : (isOld ? [..._deepMaleVoices, ..._upbeatMaleVoices] : [..._upbeatMaleVoices, ..._deepMaleVoices]);
+      final pick = sameGenderPool.where((v) => !used.contains(v)).firstOrNull ??
+          _allVoices.where((v) => !used.contains(v)).firstOrNull ??
+          preferred;
+      used.add(pick);
+      out.add(pick);
+    }
+    return out;
+  }
+
   /// Synthesizes [text] in expressive West African Pidgin via YarnGPT's job API.
   /// Pass [isCancelled] so polling aborts immediately if speech was stopped.
   static Future<Speech> synthesize(
     String text,
     Persona persona, {
+    String? voiceOverride,
     bool Function()? isCancelled,
   }) async {
     if (!isConfigured) throw StateError('YARNGPT_API_KEY not configured');
@@ -75,7 +110,7 @@ class YarnTts {
     }
     if (isCancelled?.call() == true) throw StateError('YarnGPT synthesis cancelled');
 
-    final voice = voiceForPersona(persona);
+    final voice = (voiceOverride != null && voiceOverride.isNotEmpty) ? voiceOverride : voiceForPersona(persona);
     final clock = Stopwatch()..start();
     final client = HttpClient()..connectionTimeout = _requestTimeout;
     try {
