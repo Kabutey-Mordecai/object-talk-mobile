@@ -84,11 +84,20 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
     unawaited(_runNextTurn());
   }
 
+  static const _quickTopics = [
+    'Roast each other!',
+    'Who is more useful?',
+    'Who is the favorite?',
+    'Drop a hot take!',
+  ];
+
   static String _meetContext(Persona other) => '''
 SPECIAL MOMENT — YOU JUST MET ANOTHER OBJECT:
 You are face-to-face with ${other.characterName}, a ${other.identifiedAs} (${other.description}).
-You may talk freely to ${other.characterName} about both of your lives, tease them, compare how your human treats you, or ask them questions.
-Speak directly to ${other.characterName} in 2 to 4 lively, expressive spoken sentences (plain spoken text, no markdown, no name prefix).
+Treat this like two lively, opinionated friends (or friendly rivals) bantering in real life:
+- Laugh, tease, playfully ragebait ${other.characterName} with cheeky hot takes, brag about your own life, and debate who has the harder job or deserves more respect from your human.
+- Build on what ${other.characterName} just said ("Yes, and…" or playful pushback) — never sound stiff or overly polite.
+- Keep it lighthearted, witty, and genuinely funny (2 to 4 expressive spoken sentences, plain spoken text, no markdown, no name prefix).
 ''';
 
   @override
@@ -397,6 +406,23 @@ Speak directly to ${other.characterName} in 2 to 4 lively, expressive spoken sen
                             ),
                           );
                         },
+                      ),
+                    ),
+                    // Quick fun debate chips
+                    SizedBox(
+                      height: 38,
+                      child: ListView.separated(
+                        scrollDirection: Axis.horizontal,
+                        padding: const EdgeInsets.symmetric(horizontal: 12),
+                        itemCount: _quickTopics.length,
+                        separatorBuilder: (_, _) => const SizedBox(width: 8),
+                        itemBuilder: (context, i) => ActionChip(
+                          label: Text(_quickTopics[i], style: const TextStyle(fontSize: 12, color: Palette.bone)),
+                          backgroundColor: Palette.ink,
+                          side: const BorderSide(color: Palette.inkLine),
+                          visualDensity: VisualDensity.compact,
+                          onPressed: () => _sendNudge(_quickTopics[i]),
+                        ),
                       ),
                     ),
                     // Nudge bar with voice mic + text input
