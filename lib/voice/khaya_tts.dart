@@ -1,0 +1,108 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import '../ai/gemini.dart';
+import '../ai/persona.dart';
+
+/// Native West African / Pidgin Text-to-Speech via Khaya AI (Ghana NLP).
+///
+/// Configured via `--dart-define=KHAYA_API_KEY=...` or
+/// `--dart-define-from-file=.env.local` so the key is never committed to git.
+class KhayaTts {
+  static const _apiKey = String.fromEnvironment('KHAYA_API_KEY');
+  static final _endpoint = Uri.parse('https://api.khaya.ai/tts/v1/synthesize');
+  static const _timeout = Duration(seconds: 12);
+
+  static bool _creditsExhausted = false;
+  static DateTime? _rateLimitedUntil;
+
+  /// True when a Khaya API key was provided at build time.
+  static bool get isConfigured => _apiKey.isNotEmpty;
+
+  static const _femaleVoices = {
+    'Aoede',
+    'Autonoe',
+    'Callirrhoe',
+    'Despina',
+    'Erinome',
+    'Kore',
+    'Laomedeia',
+    'Leda',
+    'Pulcherrima',
+    'Sulafat',
+    'Vindemiatrix',
+    'Achernar',
+  };
+
+  static const _maleHighVoices = {
+    'Puck',
+    'Zephyr',
+    'Achird',
+    'Iapetus',
+    'Sadachbia',
+    'Fenrir',
+  };
+
+  /// Maps a [Persona] to one of Khaya AI's native African speakers
+  /// (`male_low`, `male_high`, or `female`).
+  @visibleForTesting
+  static String speakerForPersona(Persona persona) {
+    final dir = '${persona.voiceDirection} ${persona.ageEstimate}'.toLowerCase();
+    if (_femaleVoices.contains(persona.voiceName)) return 'female';
+    if (['elderly', 'old', 'seventies', 'eighties', 'sixties', 'deep', 'gravelly', 'raspy', 'antique']
+        .any(dir.contains)) {
+      return 'male_low';
+    }
+    if (_maleHighVoices.contains(persona.voiceName) ||
+        ['youthful', 'young', 'teens', 'twenties', 'bright', 'upbeat'].any(dir.contains)) {
+      return 'male_high';
+    }
+    return 'male_low';
+  }
+
+  /// Synthesizes [text] in authentic West African Pidgin (`pcm`) via Khaya AI.
+  /// Returns 16-bit mono PCM [Speech] ready for playback & loudness envelope.
+  static Future<Speech> synthesize(String text, Persona persona) async {
+    if (!isConfigured) throw StateError('KHAYA_API_KEY not configured');
+    if (_creditsExhausted) throw StateError('Khaya AI monthly credits exhausted');
+    if (_rateLimitedUntil != null && DateTime.now().isBefore(_rateLimitedUntil!)) {
+      throw StateError('Khaya AI rate-limited briefly');
+    }
+
+    final speakerId = speakerForPersona(persona);
+    final clock = Stopwatch()..start();
+    final client = HttpClient()..connectionTimeout = _timeout;
+    try {
+      final req = await client.postUrl(_endpoint).timeout(_timeout);
+      req.headers
+        ..set(HttpHeaders.authorizationHeader, 'Bearer $_apiKey')
+        ..set(HttpHeaders.contentTypeHeader, 'application/json');
+      req.add(utf8.encode(jsonEncode({
+        'text': text,
+        'language': 'pcm',
+        'speaker_id': speakerId,
+        'format': 'wav',
+      })));
+      final resp = await req.close().timeout(_timeout);
+      final bytes = await consolidateHttpClientResponseBytes(resp).timeout(_timeout);
+      if (resp.statusCode == 402) {
+        _creditsExhausted = true;
+        throw StateError('Khaya AI 402: monthly credits exhausted');
+      }
+      if (resp.statusCode == 429) {
+        _rateLimitedUntil = DateTime.now().add(const Duration(seconds: 12));
+        throw StateError('Khaya AI 429: rate limit reached');
+      }
+      if (resp.statusCode != 200 || bytes.length < 44) {
+        throw StateError('Khaya AI HTTP ${resp.statusCode} (${bytes.length} bytes)');
+      }
+      debugPrint('timing khaya tts ($speakerId): ${clock.elapsedMilliseconds} ms for ${text.length} chars');
+      return speechFromAudio(bytes, 'audio/wav');
+    } finally {
+      client.close(force: true);
+    }
+  }
+}

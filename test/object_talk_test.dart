@@ -11,6 +11,7 @@ import 'package:object_talk/conversation/conversation.dart';
 import 'package:object_talk/storage/object_store.dart';
 import 'package:object_talk/ui/quote_card.dart';
 import 'package:object_talk/vision/cutout.dart';
+import 'package:object_talk/voice/khaya_tts.dart';
 import 'package:object_talk/voice/voice.dart';
 
 const _caseJson = '''
@@ -400,5 +401,44 @@ void main() {
       pidginForDeviceTts('Ei Chale, you dey stress me!', SpeakStyle.english),
       'Ei Chale, you dey stress me!',
     );
+  });
+
+  test('speechFromAudio decodes 32-bit IEEE float WAV (Khaya AI) to 16-bit PCM', () {
+    final samples = <double>[0.0, 0.5, -0.5, 1.0];
+    final wav = ByteData(44 + samples.length * 4);
+    for (var i = 0; i < 4; i++) {
+      wav.setUint8(i, 'RIFF'.codeUnitAt(i));
+      wav.setUint8(8 + i, 'WAVE'.codeUnitAt(i));
+      wav.setUint8(12 + i, 'fmt '.codeUnitAt(i));
+      wav.setUint8(36 + i, 'data'.codeUnitAt(i));
+    }
+    wav
+      ..setUint32(4, 36 + samples.length * 4, Endian.little)
+      ..setUint32(16, 16, Endian.little)
+      ..setUint16(20, 3, Endian.little) // IEEE float
+      ..setUint16(22, 1, Endian.little) // mono
+      ..setUint32(24, 16000, Endian.little)
+      ..setUint32(28, 16000 * 4, Endian.little)
+      ..setUint16(32, 4, Endian.little)
+      ..setUint16(34, 32, Endian.little) // 32-bit
+      ..setUint32(40, samples.length * 4, Endian.little);
+    for (var i = 0; i < samples.length; i++) {
+      wav.setFloat32(44 + i * 4, samples[i], Endian.little);
+    }
+    final speech = speechFromAudio(wav.buffer.asUint8List(), 'audio/wav');
+    expect(speech.sampleRate, 16000);
+    expect(speech.pcm.length, samples.length * 2);
+    final pcmView = ByteData.sublistView(speech.pcm);
+    expect(pcmView.getInt16(0, Endian.little), 0);
+    expect(pcmView.getInt16(2, Endian.little), closeTo(16384, 2));
+    expect(pcmView.getInt16(4, Endian.little), closeTo(-16384, 2));
+    expect(pcmView.getInt16(6, Endian.little), 32767);
+  });
+
+  test('KhayaTts.speakerForPersona maps voice and age to native African speakers', () {
+    final base = parsePersona(_caseJson);
+    expect(KhayaTts.speakerForPersona(base.copyWith(voiceName: 'Kore')), 'female');
+    expect(KhayaTts.speakerForPersona(base.copyWith(voiceName: 'Puck', voiceDirection: 'youthful upbeat')), 'male_high');
+    expect(KhayaTts.speakerForPersona(base.copyWith(voiceName: 'Algenib', voiceDirection: 'elderly gravelly')), 'male_low');
   });
 }

@@ -296,21 +296,36 @@ class Speech {
   final int sampleRate;
 }
 
-/// Normalise TTS output to raw PCM. Older TTS models return headerless PCM
-/// (`audio/L16;rate=24000`); 3.8 returns a WAV file by default.
-@visibleForTesting
+/// Normalise TTS output to raw 16-bit mono PCM. Older TTS models return
+/// headerless PCM (`audio/L16;rate=24000`); Gemini 3.8 and Khaya AI return WAV
+/// containers (16-bit PCM or 32-bit IEEE float).
 Speech speechFromAudio(Uint8List bytes, String mimeType) {
   final header = String.fromCharCodes(bytes.take(4));
   if (header == 'RIFF' && bytes.length > 44) {
     final view = ByteData.sublistView(bytes);
+    final audioFormat = view.getUint16(20, Endian.little);
     final rate = view.getUint32(24, Endian.little);
+    final bitsPerSample = view.getUint16(34, Endian.little);
     // Walk the chunks to "data"; headers are not always exactly 44 bytes.
     var at = 12;
     while (at + 8 <= bytes.length) {
       final id = String.fromCharCodes(bytes.sublist(at, at + 4));
       final size = view.getUint32(at + 4, Endian.little);
       if (id == 'data') {
-        return Speech(Uint8List.sublistView(bytes, at + 8, (at + 8 + size).clamp(0, bytes.length)), rate);
+        final data = Uint8List.sublistView(bytes, at + 8, (at + 8 + size).clamp(0, bytes.length));
+        if (audioFormat == 3 && bitsPerSample == 32) {
+          // Convert 32-bit IEEE float WAV (e.g. Khaya AI) to 16-bit linear PCM.
+          final count = data.length ~/ 4;
+          final pcm16 = Uint8List(count * 2);
+          final inView = ByteData.sublistView(data);
+          final outView = ByteData.sublistView(pcm16);
+          for (var i = 0; i < count; i++) {
+            final sample = inView.getFloat32(i * 4, Endian.little).clamp(-1.0, 1.0);
+            outView.setInt16(i * 2, (sample * 32767).round(), Endian.little);
+          }
+          return Speech(pcm16, rate);
+        }
+        return Speech(data, rate);
       }
       at += 8 + size + (size.isOdd ? 1 : 0);
     }
