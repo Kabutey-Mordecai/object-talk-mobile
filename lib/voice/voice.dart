@@ -53,7 +53,9 @@ class SentenceSplitter {
 /// envelope, or a fallback native on-device TTS item when cloud TTS is unavailable.
 class _QueuedSpeech {
   _QueuedSpeech.clip(Speech speech, {required this.engine})
-      : wav = encodeWav(speech.pcm, speech.sampleRate),
+      : pcm = speech.pcm,
+        sampleRate = speech.sampleRate,
+        wav = encodeWav(speech.pcm, speech.sampleRate),
         envelope = loudnessEnvelope(speech.pcm, speech.sampleRate),
         fallbackText = null,
         pitch = 1.0,
@@ -67,10 +69,14 @@ class _QueuedSpeech {
     required this.rate,
     required this.voiceKey,
     required this.style,
-  })  : wav = null,
+  })  : pcm = null,
+        sampleRate = 0,
+        wav = null,
         envelope = const [],
         engine = 'Device HD';
 
+  final Uint8List? pcm;
+  final int sampleRate;
   final Uint8List? wav;
   final List<double> envelope;
   final String? fallbackText;
@@ -203,6 +209,11 @@ class Voice implements Speaker {
   /// Optional callback fired when the OS interrupts audio (e.g. incoming phone
   /// call or WhatsApp call) so screens like Group Chat can pause auto-play.
   VoidCallback? onInterrupted;
+
+  /// Optional callback fired whenever a cloud WAV clip starts playing, giving
+  /// callers the raw 16-bit PCM, sample rate, and loudness envelope for 15s
+  /// video clip export.
+  void Function(Uint8List pcm, int sampleRate, List<double> envelope)? onClipPlayed;
 
   StreamSubscription<AudioInterruptionEvent>? _interruptionSub;
   StreamSubscription<void>? _noisySub;
@@ -373,6 +384,9 @@ class Voice implements Speaker {
           try {
             _nativeSpeaking = false;
             _envelope = item.envelope;
+            if (item.pcm != null && item.sampleRate > 0) {
+              onClipPlayed?.call(item.pcm!, item.sampleRate, item.envelope);
+            }
             await _player.stop();
             await _player.setFilePath(file.path);
             speaking.value = true;

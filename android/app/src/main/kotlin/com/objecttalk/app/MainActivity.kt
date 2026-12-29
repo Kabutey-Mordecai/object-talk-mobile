@@ -83,6 +83,54 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "object_talk/video")
+            .setMethodCallHandler { call, result ->
+                if (call.method != "exportClip") return@setMethodCallHandler result.notImplemented()
+                val rawParticipants = call.argument<List<Map<String, Any?>>>("participants").orEmpty()
+                val rawSegments = call.argument<List<Map<String, Any?>>>("segments").orEmpty()
+                val pcmBytes = call.argument<ByteArray>("pcm")
+                val sampleRate = call.argument<Int>("sampleRate") ?: 44100
+                val vibeLabel = call.argument<String>("vibeLabel").orEmpty()
+                val mvpIndex = call.argument<Int>("mvpIndex")
+                if (rawParticipants.isEmpty() || rawSegments.isEmpty() || pcmBytes == null || pcmBytes.isEmpty()) {
+                    return@setMethodCallHandler result.error("ARGS", "participants, segments, and pcm are required", null)
+                }
+                val participants = rawParticipants.map { p ->
+                    VideoClipExporter.ParticipantInput(
+                        name = (p["name"] as? String).orEmpty(),
+                        accentColor = (p["accent"] as? Number)?.toInt() ?: 0xFFF5EFE6.toInt(),
+                        pngBytes = (p["png"] as? ByteArray) ?: ByteArray(0),
+                        masked = (p["masked"] as? Boolean) ?: true,
+                    )
+                }
+                val segments = rawSegments.map { s ->
+                    val env = (s["envelope"] as? List<*>)?.mapNotNull { (it as? Number)?.toDouble() }.orEmpty()
+                    VideoClipExporter.SegmentInput(
+                        speakerIndex = (s["speakerIndex"] as? Number)?.toInt() ?: 0,
+                        text = (s["text"] as? String).orEmpty(),
+                        startMs = (s["startMs"] as? Number)?.toInt() ?: 0,
+                        durationMs = (s["durationMs"] as? Number)?.toInt() ?: 1000,
+                        envelope = env,
+                    )
+                }
+                ioExecutor.execute {
+                    try {
+                        val path = VideoClipExporter.export(
+                            context = applicationContext,
+                            participants = participants,
+                            segments = segments,
+                            pcmBytes = pcmBytes,
+                            sampleRate = sampleRate,
+                            vibeLabel = vibeLabel,
+                            mvpIndex = mvpIndex,
+                        )
+                        mainHandler.post { result.success(path) }
+                    } catch (t: Throwable) {
+                        mainHandler.post { result.error("EXPORT", t.message ?: "Video export failed", null) }
+                    }
+                }
+            }
     }
 
     private fun ensureTts(onReady: (Boolean) -> Unit) {

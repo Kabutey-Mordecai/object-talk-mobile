@@ -10,6 +10,7 @@ import 'package:object_talk/ai/persona.dart';
 import 'package:object_talk/conversation/conversation.dart';
 import 'package:object_talk/storage/object_store.dart';
 import 'package:object_talk/ui/quote_card.dart';
+import 'package:object_talk/video/video_exporter.dart';
 import 'package:object_talk/vision/cutout.dart';
 import 'package:object_talk/voice/khaya_tts.dart';
 import 'package:object_talk/voice/sfx.dart';
@@ -526,5 +527,22 @@ void main() {
       expect(png.length, greaterThan(1000));
       expect(png.sublist(0, 4), [0x89, 0x50, 0x4E, 0x47]);
     });
+  });
+
+  test('resamplePcm16 and stitchClips produce aligned 44.1kHz PCM and timed segments', () {
+    // 1 second of 16 kHz mono PCM (16,000 samples = 32,000 bytes).
+    final pcm16k = Uint8List(16000 * 2);
+    final resampled = resamplePcm16(pcm16k, 16000, 44100);
+    expect(resampled.lengthInBytes, closeTo(44100 * 2, 4));
+
+    final clips = [
+      RecordedTurnClip(speakerIndex: 0, text: 'Line 1', pcm: pcm16k, sampleRate: 16000, envelope: const [0.5, 1.0]),
+      RecordedTurnClip(speakerIndex: 1, text: 'Line 2', pcm: pcm16k, sampleRate: 16000, envelope: const [0.8, 0.4]),
+    ];
+    final stitched = stitchClips(clips, targetSampleRate: 44100, gapMs: 250);
+    expect(stitched.segments, hasLength(2));
+    expect(stitched.segments[0]['startMs'], 0);
+    expect(stitched.segments[1]['startMs'], closeTo(1250, 5));
+    expect(stitched.pcm.lengthInBytes, greaterThan(44100 * 4));
   });
 }

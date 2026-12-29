@@ -11,6 +11,7 @@ import '../ai/persona.dart';
 import '../storage/object_store.dart';
 import '../ui/quote_card.dart';
 import '../ui/theme.dart';
+import '../video/video_exporter.dart';
 import '../vision/cutout.dart';
 import '../voice/khaya_tts.dart';
 import '../voice/sfx.dart';
@@ -93,9 +94,12 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
   final _speech = SpeechInput();
   final _nudgeController = TextEditingController();
   final _turns = <_GroupTurn>[];
+  final _recordedClips = <RecordedTurnClip>[];
   final _floatingReactions = <_FloatingReaction>[];
   final _rng = math.Random();
   bool _sfxMuted = false;
+  int _lastSpokenIdx = 0;
+  String _lastSpokenText = '';
 
   late final List<Persona> _personas = widget.participants.map((p) => p.persona).toList();
   late final List<String> _yarnVoices = YarnTts.assignUniqueVoices(_personas);
@@ -129,6 +133,17 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _voice.onInterrupted = _pauseForInterruption;
+    _voice.onClipPlayed = (pcm, sampleRate, envelope) {
+      if (_lastSpokenText.trim().isEmpty) return;
+      _recordedClips.add(RecordedTurnClip(
+        speakerIndex: _lastSpokenIdx,
+        text: _lastSpokenText,
+        pcm: pcm,
+        sampleRate: sampleRate,
+        envelope: envelope,
+      ));
+      if (_recordedClips.length > 3) _recordedClips.removeAt(0);
+    };
     _chats = [
       for (var i = 0; i < _count; i++)
         PersonaChat(
@@ -368,6 +383,8 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
   }
 
   void _speakAs(int speakerIdx, String text, {required bool triggerNext}) {
+    _lastSpokenIdx = speakerIdx;
+    _lastSpokenText = displayText(text).trim();
     _voice
       ..persona = _personas[speakerIdx]
       ..yarnVoiceOverride = _yarnVoices[speakerIdx]
@@ -472,6 +489,109 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
       _sfxMuted = !_sfxMuted;
       _sfx.muted = _sfxMuted;
     });
+  }
+
+  Future<void> _openShareMenu() async {
+    HapticFeedback.selectionClick();
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: Palette.inkRaised,
+      showDragHandle: true,
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Share Highlight',
+                style: TextStyle(fontFamily: voiceFont, fontSize: 24, color: Palette.bone),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                tileColor: Palette.ink,
+                leading: const Icon(Icons.movie_creation_rounded, color: Palette.bone),
+                title: const Text('15s Talking Video Clip (MP4)', style: TextStyle(color: Palette.bone, fontWeight: FontWeight.w600)),
+                subtitle: Text(
+                  _recordedClips.isEmpty
+                      ? 'Wait for a cloud voice line (YarnGPT / Khaya / Gemini) first'
+                      : 'Vertical 9:16 video · ${_recordedClips.length} turn${_recordedClips.length == 1 ? '' : 's'} with bouncing cutouts & subtitles',
+                  style: const TextStyle(color: Palette.muted, fontSize: 12),
+                ),
+                onTap: () => Navigator.pop(sheetCtx, 'video'),
+              ),
+              const SizedBox(height: 10),
+              ListTile(
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(14)),
+                tileColor: Palette.ink,
+                leading: const Icon(Icons.image_rounded, color: Palette.bone),
+                title: const Text('Banter Highlight Card (PNG)', style: TextStyle(color: Palette.bone, fontWeight: FontWeight.w600)),
+                subtitle: const Text(
+                  '4:5 image card of the squad and latest 3 roasts',
+                  style: TextStyle(color: Palette.muted, fontSize: 12),
+                ),
+                onTap: () => Navigator.pop(sheetCtx, 'image'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    if (choice == 'video') {
+      await _shareVideoClip();
+    } else if (choice == 'image') {
+      await _shareGroupCard();
+    }
+  }
+
+  Future<void> _shareVideoClip() async {
+    if (_recordedClips.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Let the objects finish a YarnGPT, Khaya, or Gemini voice line first!'),
+      ));
+      return;
+    }
+    _pauseForInterruption();
+    await _voice.stop();
+    if (!mounted) return;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const AlertDialog(
+        backgroundColor: Palette.inkRaised,
+        content: Row(
+          children: [
+            SizedBox.square(
+              dimension: 24,
+              child: CircularProgressIndicator(strokeWidth: 2.5, color: Palette.bone),
+            ),
+            SizedBox(width: 16),
+            Expanded(
+              child: Text('Rendering 9:16 video clip…', style: TextStyle(color: Palette.bone)),
+            ),
+          ],
+        ),
+      ),
+    );
+    try {
+      await exportAndShareGroupVideo(
+        personas: _personas,
+        cutouts: widget.participants.map((p) => p.cutout).toList(),
+        clips: List<RecordedTurnClip>.of(_recordedClips),
+        vibeLabel: widget.vibe.label,
+        mvpIndex: _mvpIndex,
+      );
+    } catch (e) {
+      debugPrint('Share video clip failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Video export failed: $e')));
+      }
+    } finally {
+      if (mounted) Navigator.of(context, rootNavigator: true).pop();
+    }
   }
 
   Future<void> _shareGroupCard() async {
@@ -698,8 +818,8 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
                   ),
                   IconButton(
                     icon: const Icon(Icons.ios_share_rounded, color: Palette.bone, size: 20),
-                    onPressed: _shareGroupCard,
-                    tooltip: 'Share group highlight card',
+                    onPressed: _openShareMenu,
+                    tooltip: 'Share video clip or banter card',
                   ),
                   Material(
                     color: Palette.inkRaised,
