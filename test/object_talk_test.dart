@@ -13,6 +13,7 @@ import 'package:object_talk/ui/quote_card.dart';
 import 'package:object_talk/vision/cutout.dart';
 import 'package:object_talk/voice/khaya_tts.dart';
 import 'package:object_talk/voice/voice.dart';
+import 'package:object_talk/voice/yarn_tts.dart';
 
 const _caseJson = '''
 {
@@ -440,5 +441,25 @@ void main() {
     expect(KhayaTts.speakerForPersona(base.copyWith(voiceName: 'Kore')), 'female');
     expect(KhayaTts.speakerForPersona(base.copyWith(voiceName: 'Puck', voiceDirection: 'youthful upbeat')), 'male_high');
     expect(KhayaTts.speakerForPersona(base.copyWith(voiceName: 'Algenib', voiceDirection: 'elderly gravelly')), 'male_low');
+  });
+
+  test('YarnTts.voiceForPersona selects age- and gender-matched West African voices', () {
+    final base = parsePersona(_caseJson);
+    expect(
+      ['adam', 'emma', 'osagie'],
+      contains(YarnTts.voiceForPersona(base.copyWith(voiceName: 'Algenib', voiceDirection: 'elderly gravelly'))),
+    );
+    expect(
+      ['tayo', 'jude', 'umar'],
+      contains(YarnTts.voiceForPersona(base.copyWith(voiceName: 'Puck', voiceDirection: 'youthful upbeat'))),
+    );
+    expect(
+      ['mary', 'wura', 'idera', 'zainab'],
+      contains(YarnTts.voiceForPersona(base.copyWith(voiceName: 'Kore', voiceDirection: 'bright youthful'))),
+    );
+    expect(
+      ['regina', 'adaora', 'chinenye'],
+      contains(YarnTts.voiceForPersona(base.copyWith(voiceName: 'Kore', voiceDirection: 'elderly warm'))),
+    );
   });
 }

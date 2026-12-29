@@ -12,6 +12,7 @@ import 'package:speech_to_text/speech_to_text.dart';
 import '../ai/gemini.dart';
 import '../ai/persona.dart';
 import 'khaya_tts.dart';
+import 'yarn_tts.dart';
 
 /// Splits streamed text into speakable sentences as they complete.
 class SentenceSplitter {
@@ -242,36 +243,45 @@ class Voice implements Speaker {
   }
 
   /// Synthesizes speech using the best available voice engine:
-  /// 1. For Ghanaian/Nigerian Pidgin: Khaya AI (Ghana NLP) native African voice first.
-  /// 2. Cloud Gemini TTS (for English, or if Khaya AI is unavailable/rate-limited).
-  /// 3. Pre-warmed Android/iOS HD neural TTS fallback so the object always speaks.
+  /// 1. For Ghanaian/Nigerian Pidgin: YarnGPT (13 expressive West African voices) first.
+  /// 2. Cloud Gemini TTS (primary for English; backup #1 for Pidgin).
+  /// 3. Khaya AI (Ghana NLP backup #2 for Pidgin).
+  /// 4. Pre-warmed Android/iOS HD neural TTS fallback so the object always speaks.
   Future<_QueuedSpeech?> _synthesizeBest(String text, String plain, Persona persona) async {
     final isPidgin = persona.speakStyle == SpeakStyle.ghanaPidgin ||
         persona.speakStyle == SpeakStyle.nigeriaPidgin;
-    if (isPidgin && KhayaTts.isConfigured && plain.isNotEmpty) {
+    if (isPidgin && YarnTts.isConfigured && plain.isNotEmpty) {
       try {
-        final speech = await KhayaTts.synthesize(plain, persona);
+        final speech = await YarnTts.synthesize(plain, persona);
         return _QueuedSpeech.clip(speech);
       } catch (e) {
-        debugPrint('Khaya Pidgin TTS unavailable, falling back to Gemini TTS: $e');
+        debugPrint('YarnGPT Pidgin TTS unavailable, falling back: $e');
       }
     }
     try {
       final speech = await synthesize(text, persona);
       return _QueuedSpeech.clip(speech);
     } catch (e) {
-      debugPrint('Gemini TTS failed, falling back to device TTS: $e');
-      if (plain.isEmpty) return null;
-      final params = _nativeVoiceParams(persona);
-      final spoken = pidginForDeviceTts(plain, persona.speakStyle);
-      return _QueuedSpeech.fallback(
-        spoken,
-        pitch: params.pitch,
-        rate: params.rate,
-        voiceKey: persona.voiceName,
-        style: persona.speakStyle.name,
-      );
+      debugPrint('Gemini TTS failed, trying backup: $e');
     }
+    if (isPidgin && KhayaTts.isConfigured && plain.isNotEmpty) {
+      try {
+        final speech = await KhayaTts.synthesize(plain, persona);
+        return _QueuedSpeech.clip(speech);
+      } catch (e) {
+        debugPrint('Khaya Pidgin TTS unavailable, falling back to device TTS: $e');
+      }
+    }
+    if (plain.isEmpty) return null;
+    final params = _nativeVoiceParams(persona);
+    final spoken = pidginForDeviceTts(plain, persona.speakStyle);
+    return _QueuedSpeech.fallback(
+      spoken,
+      pitch: params.pitch,
+      rate: params.rate,
+      voiceKey: persona.voiceName,
+      style: persona.speakStyle.name,
+    );
   }
 
   Future<void> _drain(int generation) async {

@@ -1,0 +1,150 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+
+import '../ai/gemini.dart';
+import '../ai/persona.dart';
+
+/// Expressive West African & Pidgin Text-to-Speech via YarnGPT (`api.yarngpt.ai`).
+///
+/// Configured via `--dart-define=YARNGPT_API_KEY=...` or
+/// `--dart-define-from-file=.env.local` so the key is never committed to git.
+class YarnTts {
+  static const _apiKey = String.fromEnvironment('YARNGPT_API_KEY');
+  static final _ttsEndpoint = Uri.parse('https://api.yarngpt.ai/api/v1/tts');
+  static const _requestTimeout = Duration(seconds: 10);
+  static const _pollInterval = Duration(milliseconds: 400);
+  static const _maxPollTime = Duration(seconds: 15);
+
+  static int _reqSeq = 0;
+  static bool _creditsExhausted = false;
+  static DateTime? _rateLimitedUntil;
+
+  /// True when a YarnGPT API key was provided at build time.
+  static bool get isConfigured => _apiKey.isNotEmpty;
+
+  static const _femaleGeminiVoices = {
+    'Aoede',
+    'Autonoe',
+    'Callirrhoe',
+    'Despina',
+    'Erinome',
+    'Kore',
+    'Laomedeia',
+    'Leda',
+    'Pulcherrima',
+    'Sulafat',
+    'Vindemiatrix',
+    'Achernar',
+  };
+
+  static const _deepMaleVoices = ['adam', 'emma', 'osagie'];
+  static const _upbeatMaleVoices = ['tayo', 'jude', 'umar'];
+  static const _matureFemaleVoices = ['regina', 'adaora', 'chinenye'];
+  static const _youngFemaleVoices = ['mary', 'wura', 'idera', 'zainab'];
+
+  /// Deterministically maps a [Persona] to one of YarnGPT's expressive West
+  /// African Pidgin voices, matching gender, age, and energy while keeping
+  /// different characters distinct in Two Objects Meet.
+  @visibleForTesting
+  static String voiceForPersona(Persona persona) {
+    final desc = '${persona.voiceDirection} ${persona.ageEstimate}'.toLowerCase();
+    final isFemale = _femaleGeminiVoices.contains(persona.voiceName);
+    final isOld = ['elderly', 'old', 'seventies', 'eighties', 'sixties', 'deep', 'gravelly', 'raspy', 'antique', 'mature']
+        .any(desc.contains);
+    final pool = isFemale
+        ? (isOld ? _matureFemaleVoices : _youngFemaleVoices)
+        : (isOld ? _deepMaleVoices : _upbeatMaleVoices);
+    final hash = ('${persona.voiceName}:${persona.characterName}').hashCode & 0x7fffffff;
+    return pool[hash % pool.length];
+  }
+
+  /// Synthesizes [text] in expressive West African Pidgin via YarnGPT's job API.
+  static Future<Speech> synthesize(String text, Persona persona) async {
+    if (!isConfigured) throw StateError('YARNGPT_API_KEY not configured');
+    if (_creditsExhausted) throw StateError('YarnGPT monthly credits exhausted');
+    if (_rateLimitedUntil != null && DateTime.now().isBefore(_rateLimitedUntil!)) {
+      throw StateError('YarnGPT rate-limited briefly');
+    }
+
+    final voice = voiceForPersona(persona);
+    final clock = Stopwatch()..start();
+    final client = HttpClient()..connectionTimeout = _requestTimeout;
+    try {
+      // 1. Submit TTS job
+      final idemKey = 'ot-${DateTime.now().microsecondsSinceEpoch}-${_reqSeq++}';
+      final postReq = await client.postUrl(_ttsEndpoint).timeout(_requestTimeout);
+      postReq.headers
+        ..set(HttpHeaders.authorizationHeader, 'Bearer $_apiKey')
+        ..set(HttpHeaders.contentTypeHeader, 'application/json')
+        ..set('Idempotency-Key', idemKey);
+      postReq.add(utf8.encode(jsonEncode({
+        'text': text,
+        'voice': voice,
+        'output_format': 'wav',
+      })));
+      final postResp = await postReq.close().timeout(_requestTimeout);
+      final postBody = await utf8.decoder.bind(postResp).join().timeout(_requestTimeout);
+
+      if (postResp.statusCode == 402) {
+        _creditsExhausted = true;
+        throw StateError('YarnGPT 402: monthly credits exhausted');
+      }
+      if (postResp.statusCode == 429) {
+        _rateLimitedUntil = DateTime.now().add(const Duration(seconds: 15));
+        throw StateError('YarnGPT 429: rate limit reached');
+      }
+      if (postResp.statusCode < 200 || postResp.statusCode >= 300) {
+        throw StateError('YarnGPT submit HTTP ${postResp.statusCode}: $postBody');
+      }
+
+      final created = jsonDecode(postBody) as Map<String, dynamic>;
+      final jobId = created['job_id'] as String?;
+      if (jobId == null || jobId.isEmpty) {
+        throw StateError('YarnGPT returned no job_id');
+      }
+
+      // 2. Poll until completed
+      final statusUri = Uri.parse('https://api.yarngpt.ai/api/v1/status/$jobId');
+      final deadline = DateTime.now().add(_maxPollTime);
+      String? audioUrl;
+      while (DateTime.now().isBefore(deadline)) {
+        await Future<void>.delayed(_pollInterval);
+        final pollReq = await client.getUrl(statusUri).timeout(_requestTimeout);
+        pollReq.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_apiKey');
+        final pollResp = await pollReq.close().timeout(_requestTimeout);
+        final pollBody = await utf8.decoder.bind(pollResp).join().timeout(_requestTimeout);
+        if (pollResp.statusCode != 200) {
+          throw StateError('YarnGPT poll HTTP ${pollResp.statusCode}');
+        }
+        final state = jsonDecode(pollBody) as Map<String, dynamic>;
+        final status = state['status'] as String? ?? '';
+        if (status == 'completed') {
+          audioUrl = state['audio_url'] as String?;
+          break;
+        }
+        if (status == 'failed' || status == 'error') {
+          throw StateError('YarnGPT job failed: ${state['error_message'] ?? state['error_code']}');
+        }
+      }
+      if (audioUrl == null || audioUrl.isEmpty) {
+        throw TimeoutException('YarnGPT job timed out after ${_maxPollTime.inSeconds}s');
+      }
+
+      // 3. Download synthesized 16-bit WAV
+      final dlReq = await client.getUrl(Uri.parse(audioUrl)).timeout(_requestTimeout);
+      final dlResp = await dlReq.close().timeout(_requestTimeout);
+      final wavBytes = await consolidateHttpClientResponseBytes(dlResp).timeout(_requestTimeout);
+      if (dlResp.statusCode != 200 || wavBytes.length < 44) {
+        throw StateError('YarnGPT audio download HTTP ${dlResp.statusCode}');
+      }
+
+      debugPrint('timing yarngpt tts ($voice): ${clock.elapsedMilliseconds} ms for ${text.length} chars');
+      return speechFromAudio(wavBytes, 'audio/wav');
+    } finally {
+      client.close(force: true);
+    }
+  }
+}
