@@ -375,7 +375,13 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   @override
   Widget build(BuildContext context) {
     final frame = _frame, cutout = _cutout, conversation = _conversation;
-    return Scaffold(
+    return PopScope(
+      canPop: _phase == _Phase.ready,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        unawaited(_goHome());
+      },
+      child: Scaffold(
       backgroundColor: Colors.black,
       resizeToAvoidBottomInset: false,
       body: Stack(
@@ -455,6 +461,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
               avatar: cutout,
             ),
         ],
+      ),
       ),
     );
   }
