@@ -56,10 +56,16 @@ class _QueuedSpeech {
         fallbackText = null,
         pitch = 1.0,
         rate = 1.0,
-        voiceKey = '';
+        voiceKey = '',
+        style = '';
 
-  _QueuedSpeech.fallback(this.fallbackText, {required this.pitch, required this.rate, required this.voiceKey})
-      : wav = null,
+  _QueuedSpeech.fallback(
+    this.fallbackText, {
+    required this.pitch,
+    required this.rate,
+    required this.voiceKey,
+    required this.style,
+  })  : wav = null,
         envelope = const [];
 
   final Uint8List? wav;
@@ -68,6 +74,7 @@ class _QueuedSpeech {
   final double pitch;
   final double rate;
   final String voiceKey;
+  final String style;
 }
 
 const _nativeTtsChannel = MethodChannel('object_talk/tts');
@@ -238,7 +245,13 @@ class Voice implements Speaker {
         if (plain.isEmpty) return null;
         final params = _nativeVoiceParams(persona);
         final spoken = pidginForDeviceTts(plain, persona.speakStyle);
-        return _QueuedSpeech.fallback(spoken, pitch: params.pitch, rate: params.rate, voiceKey: persona.voiceName);
+        return _QueuedSpeech.fallback(
+          spoken,
+          pitch: params.pitch,
+          rate: params.rate,
+          voiceKey: persona.voiceName,
+          style: persona.speakStyle.name,
+        );
       },
     ));
     if (!_draining) _drain(_generation);
@@ -276,6 +289,7 @@ class Voice implements Speaker {
               'pitch': item.pitch,
               'rate': item.rate,
               'voiceKey': item.voiceKey,
+              'style': item.style,
             });
           } on MissingPluginException {
             debugPrint('Native TTS fallback unavailable on this platform');

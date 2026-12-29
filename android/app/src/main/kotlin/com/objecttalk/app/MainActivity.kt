@@ -68,7 +68,8 @@ class MainActivity : FlutterActivity() {
                         val pitch = (call.argument<Double>("pitch") ?: 1.0).toFloat()
                         val rate = (call.argument<Double>("rate") ?: 1.0).toFloat()
                         val voiceKey = call.argument<String>("voiceKey").orEmpty()
-                        speakNative(text, pitch, rate, voiceKey, result)
+                        val style = call.argument<String>("style").orEmpty()
+                        speakNative(text, pitch, rate, voiceKey, style, result)
                     }
                     "stop" -> {
                         stopNativeTts()
@@ -131,7 +132,14 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun speakNative(text: String, pitch: Float, rate: Float, voiceKey: String, result: MethodChannel.Result) {
+    private fun speakNative(
+        text: String,
+        pitch: Float,
+        rate: Float,
+        voiceKey: String,
+        style: String,
+        result: MethodChannel.Result,
+    ) {
         if (text.isBlank()) return result.success(true)
         stopNativeTts()
         ensureTts { ready ->
@@ -139,17 +147,33 @@ class MainActivity : FlutterActivity() {
                 result.success(false)
                 return@ensureTts
             }
-            // Pin a consistent installed English voice per character voiceKey so
-            // each object keeps its own distinct voice across every turn.
-            if (voiceKey.isNotEmpty()) {
-                val enVoices = tts?.voices
-                    ?.filter { it.locale.language == "en" && !it.isNetworkConnectionRequired }
-                    ?.sortedBy { it.name }
-                    .orEmpty()
-                if (enVoices.isNotEmpty()) {
-                    val idx = (voiceKey.hashCode() and 0x7fffffff) % enVoices.size
-                    tts?.voice = enVoices[idx]
+            // Prefer Google's highest-quality HD neural voices (including free
+            // network-enhanced HD voices), preferring West African / British
+            // English locales for Pidgin styles, and pinning per character.
+            val allEn = tts?.voices
+                ?.filter {
+                    it.locale.language == "en" &&
+                        !it.features.contains(TextToSpeech.Engine.KEY_FEATURE_NOT_INSTALLED)
                 }
+                .orEmpty()
+            if (allEn.isNotEmpty()) {
+                val isPidgin = style == "ghanaPidgin" || style == "nigeriaPidgin"
+                val hd = allEn.filter { it.quality >= android.speech.tts.Voice.QUALITY_HIGH }
+                val pool = if (hd.isNotEmpty()) hd else allEn
+                val preferredLocales = if (isPidgin) listOf("NG", "GH", "KE", "GB", "US") else listOf("US", "GB", "AU")
+                val regional = preferredLocales
+                    .map { cc -> pool.filter { it.locale.country.equals(cc, ignoreCase = true) } }
+                    .firstOrNull { it.isNotEmpty() }
+                    ?: pool
+                // Prefer HD network-enhanced neural voices when available.
+                val neural = regional.filter { it.isNetworkConnectionRequired }
+                val candidates = (if (neural.isNotEmpty()) neural else regional).sortedBy { it.name }
+                val idx = if (voiceKey.isNotEmpty()) {
+                    (voiceKey.hashCode() and 0x7fffffff) % candidates.size
+                } else {
+                    0
+                }
+                tts?.voice = candidates[idx]
             }
             val id = UUID.randomUUID().toString()
             pendingUtteranceId = id
