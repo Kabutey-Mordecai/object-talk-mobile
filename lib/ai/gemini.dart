@@ -15,17 +15,18 @@ const chatModels = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
 
 /// TTS models in order of preference. 3.1 first because it accepts a spoken-style
 /// direction prefix (so character accents and tone come through without being
-/// read aloud); 3.8 and 3.8-lite stay as verbatim fallbacks.
+/// read aloud); 2.5 preview TTS and 3.8 stay as fallbacks.
 @visibleForTesting
 const ttsModels = [
   'gemini-3.1-flash-tts-preview',
+  'gemini-2.5-flash-preview-tts',
   'gemini-3.8-flash-tts',
   'gemini-3.8-flash-lite-tts',
 ];
 
 /// Whether [model] takes a delivery direction in the text, rather than
 /// reading its whole input aloud (3.8 does the latter).
-bool _takesDirection(String model) => model.startsWith('gemini-3.1');
+bool _takesDirection(String model) => model.startsWith('gemini-3.1') || model.startsWith('gemini-2.5');
 
 /// Builds the text input sent to [modelName] for [persona].
 @visibleForTesting
@@ -130,7 +131,7 @@ class PersonaChat {
           model: modelName,
           generationConfig: GenerationConfig(
             temperature: 0.95,
-            maxOutputTokens: 400,
+            maxOutputTokens: 600,
             thinkingConfig: _thinkingFor(modelName),
           ),
           systemInstruction: Content.system(persona.systemPrompt),

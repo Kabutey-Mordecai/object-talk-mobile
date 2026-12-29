@@ -19,11 +19,13 @@ class ConversationPanel extends StatefulWidget {
     required this.conversation,
     required this.speaking,
     required this.topFraction,
+    this.voiceProblem,
     this.avatar,
   });
 
   final Conversation conversation;
   final ValueNotifier<bool> speaking;
+  final ValueNotifier<String?>? voiceProblem;
 
   /// The compact panel never rises above this fraction of the screen height,
   /// so the object above it stays in view.
@@ -40,13 +42,38 @@ class _ConversationPanelState extends State<ConversationPanel> {
   final _input = TextEditingController();
   final _speech = SpeechInput();
   bool _expanded = false;
+  bool _handsFree = true;
+  bool _wasSpeaking = false;
 
   Conversation get _c => widget.conversation;
 
   @override
   void initState() {
     super.initState();
+    _wasSpeaking = widget.speaking.value;
+    widget.speaking.addListener(_onSpeakingChanged);
+    widget.voiceProblem?.addListener(_showVoiceProblem);
     _speech.problem.addListener(_showSpeechProblem);
+  }
+
+  void _onSpeakingChanged() {
+    final nowSpeaking = widget.speaking.value;
+    final justFinished = _wasSpeaking && !nowSpeaking;
+    _wasSpeaking = nowSpeaking;
+    if (justFinished && _handsFree && mounted && !_c.isStreaming && !_speech.listening.value && _input.text.isEmpty) {
+      Future<void>.delayed(const Duration(milliseconds: 350), () {
+        if (!mounted || !_handsFree || widget.speaking.value || _c.isStreaming || _speech.listening.value) return;
+        _startListening(quiet: true);
+      });
+    }
+  }
+
+  void _showVoiceProblem() {
+    final problem = widget.voiceProblem?.value;
+    if (problem == null || !mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(problem)));
   }
 
   void _showSpeechProblem() {
@@ -59,6 +86,8 @@ class _ConversationPanelState extends State<ConversationPanel> {
 
   @override
   void dispose() {
+    widget.speaking.removeListener(_onSpeakingChanged);
+    widget.voiceProblem?.removeListener(_showVoiceProblem);
     _speech.problem.removeListener(_showSpeechProblem);
     _speech.dispose();
     _input.dispose();
@@ -74,19 +103,37 @@ class _ConversationPanelState extends State<ConversationPanel> {
     if (text == null) _input.clear();
   }
 
+  Future<void> _startListening({bool quiet = false}) async {
+    // Don't record the object's own voice.
+    await _c.speaker.stop();
+    final ok = await _speech.start(_send);
+    if (!ok && mounted) {
+      if (quiet) {
+        setState(() => _handsFree = false);
+      } else {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Allow microphone and speech recognition in Settings to talk out loud.'),
+        ));
+      }
+    }
+  }
+
   Future<void> _toggleMic() async {
     HapticFeedback.selectionClick();
     if (_speech.listening.value) {
       await _speech.stop();
       return;
     }
-    // Don't record the object's own voice.
-    await _c.speaker.stop();
-    final ok = await _speech.start(_send);
-    if (!ok && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-        content: Text('Allow microphone and speech recognition in Settings to talk out loud.'),
-      ));
+    await _startListening();
+  }
+
+  void _toggleHandsFree() {
+    HapticFeedback.selectionClick();
+    setState(() => _handsFree = !_handsFree);
+    if (!_handsFree && _speech.listening.value) {
+      _speech.stop();
+    } else if (_handsFree && !widget.speaking.value && !_c.isStreaming && !_speech.listening.value) {
+      _startListening();
     }
   }
 
@@ -126,7 +173,14 @@ class _ConversationPanelState extends State<ConversationPanel> {
                       _Handle(expanded: _expanded, onTap: () => setState(() => _expanded = !_expanded)),
                       Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 18),
-                        child: _Header(conversation: _c, speaking: widget.speaking, accent: accent, avatar: widget.avatar),
+                        child: _Header(
+                          conversation: _c,
+                          speaking: widget.speaking,
+                          accent: accent,
+                          avatar: widget.avatar,
+                          handsFree: _handsFree,
+                          onToggleHandsFree: _toggleHandsFree,
+                        ),
                       ),
                       const SizedBox(height: 10),
                       Flexible(
@@ -212,11 +266,20 @@ class _Avatar extends StatelessWidget {
 }
 
 class _Header extends StatelessWidget {
-  const _Header({required this.conversation, required this.speaking, required this.accent, required this.avatar});
+  const _Header({
+    required this.conversation,
+    required this.speaking,
+    required this.accent,
+    required this.avatar,
+    required this.handsFree,
+    required this.onToggleHandsFree,
+  });
   final Conversation conversation;
   final ValueNotifier<bool> speaking;
   final Color accent;
   final Cutout? avatar;
+  final bool handsFree;
+  final VoidCallback onToggleHandsFree;
 
   @override
   Widget build(BuildContext context) {
@@ -254,6 +317,27 @@ class _Header extends StatelessWidget {
           ),
         ),
         const SizedBox(width: 8),
+        Semantics(
+          button: true,
+          label: handsFree ? 'Hands-free voice chat on' : 'Hands-free voice chat off',
+          child: Material(
+            color: handsFree ? accent.withValues(alpha: 0.22) : Palette.inkRaised,
+            shape: const CircleBorder(),
+            child: InkWell(
+              customBorder: const CircleBorder(),
+              onTap: onToggleHandsFree,
+              child: SizedBox.square(
+                dimension: 38,
+                child: Icon(
+                  handsFree ? Icons.headset_mic_rounded : Icons.mic_off_rounded,
+                  size: 19,
+                  color: handsFree ? accent : Palette.muted,
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 6),
         Semantics(
           button: true,
           label: 'Customize voice and age',

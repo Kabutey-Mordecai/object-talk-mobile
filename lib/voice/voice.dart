@@ -127,6 +127,9 @@ class Voice implements Speaker {
 
   final speaking = ValueNotifier(false);
 
+  /// Set when TTS synthesis or playback fails, so the UI can surface it.
+  final problem = ValueNotifier<String?>(null);
+
   /// Shares a play-and-record session with speech recognition and routes to
   /// the loudspeaker, not the earpiece.
   static Future<void> configureAudioSession() async {
@@ -164,6 +167,7 @@ class Voice implements Speaker {
       onError: (Object e) {
         // Voice sits on top of the transcript; a failed line is skipped.
         debugPrint('TTS failed: $e');
+        problem.value = 'Voice playback is temporarily unavailable.';
         return null;
       },
     ));
@@ -180,6 +184,8 @@ class Voice implements Speaker {
         final file = File('${Directory.systemTemp.path}/object_talk_${generation}_${_clipCounter++}.wav');
         await file.writeAsBytes(clip.wav, flush: true);
         try {
+          // Re-activate the audio session in case SpeechInput released it.
+          await (await AudioSession.instance).setActive(true);
           _envelope = clip.envelope;
           await _player.setFilePath(file.path);
           speaking.value = true;
@@ -211,6 +217,7 @@ class Voice implements Speaker {
     await stop();
     await _player.dispose();
     speaking.dispose();
+    problem.dispose();
   }
 }
 

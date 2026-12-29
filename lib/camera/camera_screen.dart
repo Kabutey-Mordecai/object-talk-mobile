@@ -306,6 +306,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
             ConversationPanel(
               conversation: conversation,
               speaking: _voice.speaking,
+              voiceProblem: _voice.problem,
               topFraction: _hoverBand.$2,
               avatar: cutout,
             ),
