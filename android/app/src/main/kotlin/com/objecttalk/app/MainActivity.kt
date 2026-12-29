@@ -30,6 +30,8 @@ class MainActivity : FlutterActivity() {
     private val ioExecutor = Executors.newSingleThreadExecutor()
     private var tts: TextToSpeech? = null
     private var ttsReady = false
+    private var ttsInitializing = false
+    private val ttsWaiters = mutableListOf<(Boolean) -> Unit>()
     private var pendingTtsResult: MethodChannel.Result? = null
     private var pendingUtteranceId: String? = null
 
@@ -88,6 +90,9 @@ class MainActivity : FlutterActivity() {
             onReady(true)
             return
         }
+        ttsWaiters.add(onReady)
+        if (ttsInitializing) return
+        ttsInitializing = true
         tts = TextToSpeech(applicationContext) { status ->
             ttsReady = status == TextToSpeech.SUCCESS
             if (ttsReady) {
@@ -131,7 +136,12 @@ class MainActivity : FlutterActivity() {
                     }
                 })
             }
-            mainHandler.post { onReady(ttsReady) }
+            mainHandler.post {
+                ttsInitializing = false
+                val callbacks = ttsWaiters.toList()
+                ttsWaiters.clear()
+                for (cb in callbacks) cb(ttsReady)
+            }
         }
     }
 
@@ -205,6 +215,8 @@ class MainActivity : FlutterActivity() {
         tts?.shutdown()
         tts = null
         ttsReady = false
+        ttsInitializing = false
+        ttsWaiters.clear()
         ioExecutor.shutdownNow()
         super.onDestroy()
     }

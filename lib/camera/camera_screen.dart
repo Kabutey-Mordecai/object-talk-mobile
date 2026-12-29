@@ -70,10 +70,10 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   }
 
   Future<void> _refreshSaved({bool syncCloud = false}) async {
-    final items = await _store.loadAll();
+    final items = await _store.loadAll(includePhotos: false);
     if (mounted) setState(() => _saved = items);
     if (syncCloud) {
-      final synced = await _store.syncFromCloud();
+      final synced = await _store.syncFromCloud(includePhotos: false);
       if (mounted) setState(() => _saved = synced);
     }
   }
@@ -262,9 +262,11 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
         _ => 'Something went wrong. Check your connection and try again.',
       };
 
-  Future<void> _openSaved(SavedObject item) async {
+  Future<void> _openSaved(SavedObject rawItem) async {
     HapticFeedback.selectionClick();
     await _voice.stop();
+    final item = await _store.hydrate(rawItem);
+    if (!mounted) return;
     _voice.persona = item.persona;
     final prior = item.turns.map((t) => (fromUser: t.fromUser, text: t.text)).toList();
     final chat = PersonaChat(
@@ -320,9 +322,14 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
       builder: (sheetContext) => MeetPickerSheet(objects: _saved),
     );
     if (picked == null || !mounted) return;
+    final [first, second] = await Future.wait([
+      _store.hydrate(picked.$1),
+      _store.hydrate(picked.$2),
+    ]);
+    if (!mounted) return;
     await Navigator.push(
       context,
-      MaterialPageRoute<void>(builder: (_) => MeetScreen(first: picked.$1, second: picked.$2)),
+      MaterialPageRoute<void>(builder: (_) => MeetScreen(first: first, second: second)),
     );
   }
 

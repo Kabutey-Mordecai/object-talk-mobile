@@ -62,12 +62,18 @@ class YarnTts {
   }
 
   /// Synthesizes [text] in expressive West African Pidgin via YarnGPT's job API.
-  static Future<Speech> synthesize(String text, Persona persona) async {
+  /// Pass [isCancelled] so polling aborts immediately if speech was stopped.
+  static Future<Speech> synthesize(
+    String text,
+    Persona persona, {
+    bool Function()? isCancelled,
+  }) async {
     if (!isConfigured) throw StateError('YARNGPT_API_KEY not configured');
     if (_creditsExhausted) throw StateError('YarnGPT monthly credits exhausted');
     if (_rateLimitedUntil != null && DateTime.now().isBefore(_rateLimitedUntil!)) {
       throw StateError('YarnGPT rate-limited briefly');
     }
+    if (isCancelled?.call() == true) throw StateError('YarnGPT synthesis cancelled');
 
     final voice = voiceForPersona(persona);
     final clock = Stopwatch()..start();
@@ -112,6 +118,7 @@ class YarnTts {
       String? audioUrl;
       while (DateTime.now().isBefore(deadline)) {
         await Future<void>.delayed(_pollInterval);
+        if (isCancelled?.call() == true) throw StateError('YarnGPT synthesis cancelled');
         final pollReq = await client.getUrl(statusUri).timeout(_requestTimeout);
         pollReq.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_apiKey');
         final pollResp = await pollReq.close().timeout(_requestTimeout);
@@ -132,6 +139,7 @@ class YarnTts {
       if (audioUrl == null || audioUrl.isEmpty) {
         throw TimeoutException('YarnGPT job timed out after ${_maxPollTime.inSeconds}s');
       }
+      if (isCancelled?.call() == true) throw StateError('YarnGPT synthesis cancelled');
 
       // 3. Download synthesized 16-bit WAV
       final dlReq = await client.getUrl(Uri.parse(audioUrl)).timeout(_requestTimeout);

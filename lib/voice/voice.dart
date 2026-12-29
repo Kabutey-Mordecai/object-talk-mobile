@@ -246,47 +246,55 @@ class Voice implements Speaker {
     final text = speechText(line);
     final plain = displayText(line).trim();
     if (persona == null || text.isEmpty) return;
-    _queue.add(_synthesizeBest(text, plain, persona));
-    if (!_draining) _drain(_generation);
+    final gen = _generation;
+    _queue.add(_synthesizeBest(text, plain, persona, gen));
+    if (!_draining) _drain(gen);
   }
 
   /// Synthesizes speech using the best available voice engine:
   /// - Ghanaian local languages (Twi, Ga, Ewe, Dagbani, Fante): Khaya AI first -> Gemini -> Android HD TTS.
   /// - Ghanaian/Nigerian Pidgin: YarnGPT first -> Gemini -> Khaya AI -> Android HD TTS.
   /// - English: Gemini TTS first -> Android HD TTS.
-  Future<_QueuedSpeech?> _synthesizeBest(String text, String plain, Persona persona) async {
+  Future<_QueuedSpeech?> _synthesizeBest(String text, String plain, Persona persona, int generation) async {
+    bool cancelled() => generation != _generation;
+    if (cancelled()) return null;
     final style = persona.speakStyle;
     if (style.isGhanaianLocal && KhayaTts.isConfigured && plain.isNotEmpty) {
       try {
         final speech = await KhayaTts.synthesize(plain, persona);
-        return _QueuedSpeech.clip(speech, engine: 'Khaya AI');
+        return cancelled() ? null : _QueuedSpeech.clip(speech, engine: 'Khaya AI');
       } catch (e) {
+        if (cancelled()) return null;
         debugPrint('Khaya ${style.label} TTS unavailable, falling back: $e');
       }
     }
     if (style.isPidgin && YarnTts.isConfigured && plain.isNotEmpty) {
       try {
-        final speech = await YarnTts.synthesize(plain, persona);
-        return _QueuedSpeech.clip(speech, engine: 'YarnGPT');
+        final speech = await YarnTts.synthesize(plain, persona, isCancelled: cancelled);
+        return cancelled() ? null : _QueuedSpeech.clip(speech, engine: 'YarnGPT');
       } catch (e) {
+        if (cancelled()) return null;
         debugPrint('YarnGPT Pidgin TTS unavailable, falling back: $e');
       }
     }
+    if (cancelled()) return null;
     try {
       final speech = await synthesize(text, persona);
-      return _QueuedSpeech.clip(speech, engine: 'Gemini');
+      return cancelled() ? null : _QueuedSpeech.clip(speech, engine: 'Gemini');
     } catch (e) {
+      if (cancelled()) return null;
       debugPrint('Gemini TTS failed, trying backup: $e');
     }
     if (style.isPidgin && KhayaTts.isConfigured && plain.isNotEmpty) {
       try {
         final speech = await KhayaTts.synthesize(plain, persona);
-        return _QueuedSpeech.clip(speech, engine: 'Khaya AI');
+        return cancelled() ? null : _QueuedSpeech.clip(speech, engine: 'Khaya AI');
       } catch (e) {
+        if (cancelled()) return null;
         debugPrint('Khaya Pidgin TTS unavailable, falling back to device TTS: $e');
       }
     }
-    if (plain.isEmpty) return null;
+    if (cancelled() || plain.isEmpty) return null;
     final params = _nativeVoiceParams(persona);
     final spoken = pidginForDeviceTts(plain, style);
     return _QueuedSpeech.fallback(
@@ -368,6 +376,7 @@ class Voice implements Speaker {
     _draining = false;
     _nativeSpeaking = false;
     speaking.value = false;
+    activeEngine.value = '';
     await _player.stop();
     if (wasNative) {
       try {

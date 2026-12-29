@@ -108,25 +108,25 @@ class ObjectStore {
   /// Create a new unique id for a freshly scanned object.
   static String newId() => DateTime.now().microsecondsSinceEpoch.toString();
 
-  Future<void> save(SavedObject obj) async {
-    final dir = Directory('${(await _root()).path}/${obj.id}');
-    if (!await dir.exists()) await dir.create(recursive: true);
-    final meta = {
-      'id': obj.id,
-      'updatedAt': obj.updatedAt.toIso8601String(),
-      'persona': obj.persona.toJson(),
-      'cutoutMasked': obj.cutout.masked,
-      'cutoutRect': [obj.cutout.rect.left, obj.cutout.rect.top, obj.cutout.rect.right, obj.cutout.rect.bottom],
-      'turns': obj.turns.map((t) => t.toJson()).toList(),
-    };
-    await Future.wait([
-      File('${dir.path}/meta.json').writeAsString(jsonEncode(meta), flush: true),
-      File('${dir.path}/cutout.png').writeAsBytes(obj.cutout.png, flush: true),
-      File('${dir.path}/frame.png').writeAsBytes(obj.frame, flush: true),
-      File('${dir.path}/chat_photo.png').writeAsBytes(obj.chatPhoto, flush: true),
-    ]);
-    unawaited(_pushCloud(obj, meta));
-  }
+  Future<void> save(SavedObject obj) => _serialized(obj.id, () async {
+        final dir = Directory('${(await _root()).path}/${obj.id}');
+        if (!await dir.exists()) await dir.create(recursive: true);
+        final meta = {
+          'id': obj.id,
+          'updatedAt': obj.updatedAt.toIso8601String(),
+          'persona': obj.persona.toJson(),
+          'cutoutMasked': obj.cutout.masked,
+          'cutoutRect': [obj.cutout.rect.left, obj.cutout.rect.top, obj.cutout.rect.right, obj.cutout.rect.bottom],
+          'turns': obj.turns.map((t) => t.toJson()).toList(),
+        };
+        await Future.wait([
+          File('${dir.path}/meta.json').writeAsString(jsonEncode(meta), flush: true),
+          File('${dir.path}/cutout.png').writeAsBytes(obj.cutout.png, flush: true),
+          File('${dir.path}/frame.png').writeAsBytes(obj.frame, flush: true),
+          File('${dir.path}/chat_photo.png').writeAsBytes(obj.chatPhoto, flush: true),
+        ]);
+        unawaited(_pushCloud(obj, meta));
+      });
 
   Future<void> _pushCloud(SavedObject obj, Map<String, dynamic> meta) async {
     final col = _cloudCol();
@@ -174,8 +174,8 @@ class ObjectStore {
 
   /// Pull any objects saved on another device for the signed-in user into local
   /// storage and return the merged list.
-  Future<List<SavedObject>> syncFromCloud() async {
-    final local = await loadAll();
+  Future<List<SavedObject>> syncFromCloud({bool includePhotos = true}) async {
+    final local = await loadAll(includePhotos: includePhotos);
     final col = _cloudCol();
     if (col == null) return local;
     try {
@@ -235,26 +235,37 @@ class ObjectStore {
           File('${dir.path}/chat_photo.png').writeAsBytes(chatPng, flush: true),
         ]);
       }
-      return await loadAll();
+      return await loadAll(includePhotos: includePhotos);
     } catch (e) {
       debugPrint('Cloud sync pull skipped: $e');
       return local;
     }
   }
 
-  Future<List<SavedObject>> loadAll() async {
+  /// Loads all saved objects. Pass [includePhotos: false] for lightweight home
+  /// grids so full-resolution `frame.png` files are only read into RAM when an
+  /// object is actually opened via [hydrate].
+  Future<List<SavedObject>> loadAll({bool includePhotos = true}) async {
     final root = await _root();
     final out = <SavedObject>[];
     await for (final entity in root.list()) {
       if (entity is! Directory) continue;
-      final loaded = await _readDir(entity);
+      final loaded = await _readDir(entity, includePhotos: includePhotos);
       if (loaded != null) out.add(loaded);
     }
     out.sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
     return out;
   }
 
-  Future<SavedObject?> _readDir(Directory dir) async {
+  /// Ensures [obj] has its full `frame` and `chatPhoto` bytes loaded from disk.
+  Future<SavedObject> hydrate(SavedObject obj) async {
+    if (obj.frame.isNotEmpty && obj.chatPhoto.isNotEmpty) return obj;
+    final dir = Directory('${(await _root()).path}/${obj.id}');
+    final full = await _readDir(dir, includePhotos: true);
+    return full ?? obj;
+  }
+
+  Future<SavedObject?> _readDir(Directory dir, {bool includePhotos = true}) async {
     try {
       final metaFile = File('${dir.path}/meta.json');
       final cutoutFile = File('${dir.path}/cutout.png');
@@ -263,11 +274,23 @@ class ObjectStore {
       if (!await metaFile.exists() || !await cutoutFile.exists() || !await frameFile.exists()) return null;
 
       final meta = jsonDecode(await metaFile.readAsString()) as Map<String, dynamic>;
-      final [cutoutPng, framePng, chatPhotoPng] = await Future.wait([
-        cutoutFile.readAsBytes(),
-        frameFile.readAsBytes(),
-        await chatPhotoFile.exists() ? chatPhotoFile.readAsBytes() : cutoutFile.readAsBytes(),
-      ]);
+      final Uint8List cutoutPng;
+      final Uint8List framePng;
+      final Uint8List chatPhotoPng;
+      if (includePhotos) {
+        final [c, f, p] = await Future.wait([
+          cutoutFile.readAsBytes(),
+          frameFile.readAsBytes(),
+          await chatPhotoFile.exists() ? chatPhotoFile.readAsBytes() : cutoutFile.readAsBytes(),
+        ]);
+        cutoutPng = c;
+        framePng = f;
+        chatPhotoPng = p;
+      } else {
+        cutoutPng = await cutoutFile.readAsBytes();
+        framePng = Uint8List(0);
+        chatPhotoPng = Uint8List(0);
+      }
 
       final r = meta['cutoutRect'] as List<dynamic>?;
       final rect = (r != null && r.length == 4)
@@ -294,14 +317,14 @@ class ObjectStore {
     }
   }
 
-  Future<void> delete(String id) async {
-    final dir = Directory('${(await _root()).path}/$id');
-    if (await dir.exists()) await dir.delete(recursive: true);
-    final col = _cloudCol();
-    if (col != null) {
-      unawaited(col.doc(id).delete().catchError((Object e) {
-        debugPrint('Cloud sync delete skipped: $e');
-      }));
-    }
-  }
+  Future<void> delete(String id) => _serialized(id, () async {
+        final dir = Directory('${(await _root()).path}/$id');
+        if (await dir.exists()) await dir.delete(recursive: true);
+        final col = _cloudCol();
+        if (col != null) {
+          unawaited(col.doc(id).delete().catchError((Object e) {
+            debugPrint('Cloud sync delete skipped: $e');
+          }));
+        }
+      });
 }

@@ -16,6 +16,7 @@ rules_version = '2';
 //       - characterName: string (required, 1..100 chars)
 //       - voiceName: string (required, 1..64 chars)
 //       - category: string (optional, enum: mineral|plant|animal|artifact|food|other)
+//       - speakStyle: string (optional, enum: ghanaPidgin|nigeriaPidgin|twi|ga|ewe|dagbani|fante|english)
 //       - description: string (optional, max 2000 chars)
 //       - personality: string (optional, max 2000 chars)
 //       - speechHabits: string (optional, max 1000 chars)
@@ -140,13 +141,26 @@ service cloud.firestore {
                'facts',
                'observations',
                'greeting',
-               'box'
+               'box',
+               'speakStyle'
              ]) &&
              isValidString(persona.identifiedAs, 1, 200) &&
              isValidString(persona.characterName, 1, 100) &&
              isValidString(persona.voiceName, 1, 64) &&
              (!('category' in persona) || persona.category == null ||
                persona.category in ['mineral', 'plant', 'animal', 'artifact', 'food', 'other']) &&
+             (!('speakStyle' in persona) || persona.speakStyle == null ||
+               (persona.speakStyle is string &&
+                 persona.speakStyle in [
+                   'ghanaPidgin',
+                   'nigeriaPidgin',
+                   'twi',
+                   'ga',
+                   'ewe',
+                   'dagbani',
+                   'fante',
+                   'english'
+                 ])) &&
              isValidOptionalMapString(persona, 'description', 2000) &&
              isValidOptionalMapString(persona, 'personality', 2000) &&
              isValidOptionalMapString(persona, 'speechHabits', 1000) &&
