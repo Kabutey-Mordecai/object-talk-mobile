@@ -119,7 +119,7 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
       if (_autoPlay && !_generating) {
         // Natural conversational beat before the other object replies.
         Future<void>.delayed(const Duration(milliseconds: 1100), () {
-          if (!_disposed && mounted && _autoPlay && !_generating && !_voice.speaking.value) {
+          if (!_disposed && mounted && _autoPlay && !_generating && !_voice.isBusy) {
             unawaited(_runNextTurn());
           }
         });
@@ -234,7 +234,7 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
     if (!_autoPlay) {
       _voice.stop();
       _waitingForSpeech = false;
-    } else if (!_generating && !_voice.speaking.value) {
+    } else if (!_generating && !_voice.isBusy) {
       unawaited(_runNextTurn());
     }
   }

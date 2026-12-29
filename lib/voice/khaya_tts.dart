@@ -63,6 +63,18 @@ class KhayaTts {
     return 'male_low';
   }
 
+  /// Cleans expressive punctuation/elongations (e.g. "Chaleee!", "—", "...")
+  /// so Khaya's smaller Pidgin TTS model pronounces words clearly.
+  static String _cleanForKhaya(String text) {
+    return text
+        .replaceAll(RegExp(r'[—–]+'), ', ')
+        .replaceAll('…', '.')
+        .replaceAll(RegExp(r'\.{2,}'), '.')
+        .replaceAll(RegExp(r'([a-zA-Z])\1{2,}'), r'$1')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+  }
+
   /// Synthesizes [text] in authentic West African Pidgin (`pcm`) via Khaya AI.
   /// Returns 16-bit mono PCM [Speech] ready for playback & loudness envelope.
   static Future<Speech> synthesize(String text, Persona persona) async {
@@ -71,6 +83,9 @@ class KhayaTts {
     if (_rateLimitedUntil != null && DateTime.now().isBefore(_rateLimitedUntil!)) {
       throw StateError('Khaya AI rate-limited briefly');
     }
+
+    final cleaned = _cleanForKhaya(text);
+    if (cleaned.isEmpty) throw StateError('Empty text for Khaya TTS');
 
     final speakerId = speakerForPersona(persona);
     final clock = Stopwatch()..start();
@@ -81,7 +96,7 @@ class KhayaTts {
         ..set(HttpHeaders.authorizationHeader, 'Bearer $_apiKey')
         ..set(HttpHeaders.contentTypeHeader, 'application/json');
       req.add(utf8.encode(jsonEncode({
-        'text': text,
+        'text': cleaned,
         'language': 'pcm',
         'speaker_id': speakerId,
         'format': 'wav',

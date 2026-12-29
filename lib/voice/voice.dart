@@ -289,9 +289,18 @@ class Voice implements Speaker {
           try {
             _nativeSpeaking = false;
             _envelope = item.envelope;
+            await _player.stop();
             await _player.setFilePath(file.path);
             speaking.value = true;
-            await _player.play(); // completes when the clip ends or is stopped
+            // Explicitly await clip completion (or stop -> idle); calling
+            // _player.play() alone can return immediately on consecutive clips,
+            // causing the next speaker / Android TTS to talk over this clip.
+            final done = _player.processingStateStream.firstWhere(
+              (s) => s == ProcessingState.completed || s == ProcessingState.idle,
+            );
+            unawaited(_player.play());
+            await done;
+            await _player.stop();
           } finally {
             unawaited(file.delete().then((_) {}, onError: (_) {}));
           }
