@@ -98,6 +98,7 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
   final _floatingReactions = <_FloatingReaction>[];
   final _rng = math.Random();
   bool _sfxMuted = false;
+  bool _recordNextClip = true;
   int _lastSpokenIdx = 0;
   String _lastSpokenText = '';
 
@@ -134,7 +135,7 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
     WidgetsBinding.instance.addObserver(this);
     _voice.onInterrupted = _pauseForInterruption;
     _voice.onClipPlayed = (pcm, sampleRate, envelope) {
-      if (_lastSpokenText.trim().isEmpty) return;
+      if (!_recordNextClip || _lastSpokenText.trim().isEmpty) return;
       _recordedClips.add(RecordedTurnClip(
         speakerIndex: _lastSpokenIdx,
         text: _lastSpokenText,
@@ -384,6 +385,7 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
   }
 
   void _speakAs(int speakerIdx, String text, {required bool triggerNext}) {
+    _recordNextClip = triggerNext;
     _lastSpokenIdx = speakerIdx;
     _lastSpokenText = displayText(text).trim();
     _voice

@@ -71,16 +71,22 @@ object VideoClipExporter {
             if (p.pngBytes.isNotEmpty()) BitmapFactory.decodeByteArray(p.pngBytes, 0, p.pngBytes.size) else null
         }
 
-        // 1. Encode all H.264 video packets into memory buffers (~1-3 MB for 15s)
-        // so both video and audio tracks can be muxed cleanly with exact timestamps.
-        val (videoFormat, videoPackets) = encodeVideo(
-            participants = participants,
-            bitmaps = bitmaps,
-            segments = segments,
-            vibeLabel = vibeLabel,
-            mvpIndex = mvpIndex,
-            totalFrames = totalFrames,
-        )
+        // 1. Encode all H.264 video packets into memory buffers so both video
+        // and audio tracks can be muxed cleanly with exact timestamps.
+        val (videoFormat, videoPackets) = try {
+            encodeVideo(
+                participants = participants,
+                bitmaps = bitmaps,
+                segments = segments,
+                vibeLabel = vibeLabel,
+                mvpIndex = mvpIndex,
+                totalFrames = totalFrames,
+            )
+        } finally {
+            for (b in bitmaps) {
+                if (b != null && !b.isRecycled) b.recycle()
+            }
+        }
 
         // 2. Encode all AAC audio packets
         val (audioFormat, audioPackets) = encodeAudio(pcmBytes, sampleRate)
@@ -132,12 +138,16 @@ object VideoClipExporter {
 
         fun drain(endOfStream: Boolean) {
             if (endOfStream) encoder.signalEndOfInputStream()
+            var eosRetries = 0
             while (true) {
                 val outIdx = encoder.dequeueOutputBuffer(info, TIMEOUT_US)
                 when {
-                    outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> if (!endOfStream) return
+                    outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                        if (!endOfStream || ++eosRetries > 200) return
+                    }
                     outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> outputFormat = encoder.outputFormat
                     outIdx >= 0 -> {
+                        eosRetries = 0
                         val buf = encoder.getOutputBuffer(outIdx)
                         if (buf != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
                             buf.position(info.offset)
@@ -203,6 +213,8 @@ object VideoClipExporter {
         var inputDone = false
         var outputDone = false
         var totalSamplesFed = 0L
+        var lastAudioPtsUs = 0L
+        var eosRetries = 0
 
         try {
             while (!outputDone) {
@@ -234,16 +246,22 @@ object VideoClipExporter {
 
                 val outIdx = encoder.dequeueOutputBuffer(info, TIMEOUT_US)
                 when {
+                    outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                        if (inputDone && ++eosRetries > 200) outputDone = true
+                    }
                     outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> outputFormat = encoder.outputFormat
                     outIdx >= 0 -> {
+                        eosRetries = 0
                         val outBuf = encoder.getOutputBuffer(outIdx)
                         if (outBuf != null && info.size > 0 && (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0) {
                             outBuf.position(info.offset)
                             outBuf.limit(info.offset + info.size)
                             val bytes = ByteArray(info.size)
                             outBuf.get(bytes)
+                            val ptsUs = max(lastAudioPtsUs, info.presentationTimeUs)
+                            lastAudioPtsUs = ptsUs
                             val copyInfo = MediaCodec.BufferInfo().apply {
-                                set(0, bytes.size, info.presentationTimeUs, info.flags)
+                                set(0, bytes.size, ptsUs, info.flags)
                             }
                             packets.add(EncodedPacket(bytes, copyInfo))
                         }
