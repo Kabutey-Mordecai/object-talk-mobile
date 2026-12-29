@@ -44,7 +44,9 @@ String? get ttsModel => _tts?.$2;
 /// (`expiresAt == null`); fallback models expire after [_fallbackTtl] so the
 /// session automatically recovers once a transient free-tier rate limit clears.
 (FirebaseAI, String, DateTime?)? _chatBackend;
+final _exhaustedChatModels = <String>{};
 const _fallbackTtl = Duration(minutes: 2);
+const _identifyTimeout = Duration(seconds: 22);
 
 (FirebaseAI, String)? _activeChatBackend() {
   final cached = _chatBackend;
@@ -107,7 +109,7 @@ Future<Persona> identifyObject(
     final clock = Stopwatch()..start();
     final response = await model.generateContent([
       Content.multi([TextPart(identificationPromptFor(speakStyle)), InlineDataPart(mimeType, image)]),
-    ]);
+    ]).timeout(_identifyTimeout);
     debugPrint('timing identify ($modelName): ${clock.elapsedMilliseconds} ms');
     final text = response.text;
     if (text == null || text.isEmpty) {
@@ -116,25 +118,41 @@ Future<Persona> identifyObject(
     return parsePersona(text, speakStyle: speakStyle);
   }
 
-  if (_activeChatBackend() case (final ai, final modelName)) return run(ai, modelName);
+  if (_activeChatBackend() case (final ai, final modelName)) {
+    if (!_exhaustedChatModels.contains(modelName)) {
+      try {
+        return await run(ai, modelName);
+      } catch (e) {
+        _noteBackendError(ai, e);
+        if (_isDailyQuotaError(e)) _exhaustedChatModels.add(modelName);
+        _chatBackend = null;
+        debugPrint('Cached identify $modelName failed ($e); failing over');
+      }
+    } else {
+      _chatBackend = null;
+    }
+  }
 
-  FirebaseAIException? firstError;
+  Object? firstError;
   for (final ai in _backends) {
     for (final modelName in chatModels) {
+      if (_exhaustedChatModels.contains(modelName)) continue;
       try {
         final persona = await run(ai, modelName);
         final isPrimary = modelName == chatModels.first;
         _chatBackend = (ai, modelName, isPrimary ? null : DateTime.now().add(_fallbackTtl));
         debugPrint('Identify/Chat using $modelName');
         return persona;
-      } on FirebaseAIException catch (e) {
+      } catch (e) {
+        if (e is NotIdentifiedException || e is PersonaFormatException) rethrow;
         _noteBackendError(ai, e);
-        debugPrint('Identify $modelName unavailable: ${e.message}');
+        if (_isDailyQuotaError(e)) _exhaustedChatModels.add(modelName);
+        debugPrint('Identify $modelName unavailable: $e');
         firstError ??= e;
       }
     }
   }
-  throw firstError!;
+  throw firstError ?? StateError('No Gemini vision model is available right now.');
 }
 
 /// One persona conversation. The [ChatSession] holds the history, opening with
@@ -150,7 +168,11 @@ class PersonaChat {
         _mimeType = mimeType,
         _persona = persona,
         _extraSystemContext = extraSystemContext {
-    final (ai, modelName) = _activeChatBackend() ?? (FirebaseAI.googleAI(), chatModels.first);
+    final (ai, modelName) = _activeChatBackend() ??
+        (
+          FirebaseAI.googleAI(),
+          chatModels.where((m) => !_exhaustedChatModels.contains(m)).firstOrNull ?? chatModels.first,
+        );
     _aiInstance = ai;
     _modelName = modelName;
     _session = _createSession(
@@ -269,7 +291,10 @@ class PersonaChat {
         return;
       } catch (e) {
         _noteBackendError(_aiInstance, e);
-        final nextModel = chatModels.where((m) => !tried.contains(m)).firstOrNull;
+        if (_isDailyQuotaError(e)) _exhaustedChatModels.add(_modelName);
+        final nextModel = chatModels
+            .where((m) => !tried.contains(m) && !_exhaustedChatModels.contains(m))
+            .firstOrNull;
         if (emitted || nextModel == null) rethrow;
         debugPrint('Chat $_modelName failed ($e); failing over to $nextModel');
         _modelName = nextModel;

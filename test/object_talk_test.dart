@@ -38,6 +38,8 @@ class _FakeSpeaker implements Speaker {
   final lines = <String>[];
   var stops = 0;
   @override
+  bool get isBusy => false;
+  @override
   void enqueue(String line) => lines.add(line);
   @override
   Future<void> stop() async => stops++;

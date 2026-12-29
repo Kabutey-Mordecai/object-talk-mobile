@@ -103,7 +103,7 @@ class ReadyHome extends StatelessWidget {
                                   style: const TextStyle(fontFamily: voiceFont, fontSize: 19, color: Palette.bone),
                                 ),
                                 Text(
-                                  item.persona.identifiedAs,
+                                  '${item.persona.identifiedAs} · ${item.persona.speakStyle.label}',
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(fontSize: 12, color: accent),
@@ -311,7 +311,7 @@ class _MeetPickerSheetState extends State<MeetPickerSheet> {
                                     style: const TextStyle(fontFamily: voiceFont, fontSize: 19, color: Palette.bone),
                                   ),
                                   Text(
-                                    '${obj.persona.identifiedAs} · ${obj.persona.voiceName}',
+                                    '${obj.persona.identifiedAs} · ${obj.persona.speakStyle.label}',
                                     maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: TextStyle(fontSize: 12, color: accent),

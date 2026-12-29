@@ -21,12 +21,14 @@ class ConversationPanel extends StatefulWidget {
     required this.conversation,
     required this.speaking,
     required this.topFraction,
+    this.activeEngine,
     this.voiceProblem,
     this.avatar,
   });
 
   final Conversation conversation;
   final ValueNotifier<bool> speaking;
+  final ValueNotifier<String>? activeEngine;
   final ValueNotifier<String?>? voiceProblem;
 
   /// The compact panel never rises above this fraction of the screen height,
@@ -67,7 +69,9 @@ class _ConversationPanelState extends State<ConversationPanel> {
     final token = ++_autoListenToken;
     Future<void>.delayed(delay, () {
       if (!mounted || token != _autoListenToken || !_handsFree) return;
-      if (widget.speaking.value || _c.isStreaming || _speech.listening.value || _input.text.isNotEmpty) return;
+      if (widget.speaking.value || _c.speaker.isBusy || _c.isStreaming || _speech.listening.value || _input.text.isNotEmpty) {
+        return;
+      }
       _startListening(quiet: true);
     });
   }
@@ -166,6 +170,15 @@ class _ConversationPanelState extends State<ConversationPanel> {
     }
   }
 
+  void _replay(String text) {
+    final trimmed = text.trim();
+    if (trimmed.isEmpty) return;
+    HapticFeedback.selectionClick();
+    _autoListenToken++;
+    _c.speaker.stop();
+    _c.speaker.enqueue(trimmed);
+  }
+
   @override
   Widget build(BuildContext context) {
     final mq = MediaQuery.of(context);
@@ -205,6 +218,7 @@ class _ConversationPanelState extends State<ConversationPanel> {
                         child: _Header(
                           conversation: _c,
                           speaking: widget.speaking,
+                          activeEngine: widget.activeEngine,
                           accent: accent,
                           avatar: widget.avatar,
                           handsFree: _handsFree,
@@ -213,7 +227,12 @@ class _ConversationPanelState extends State<ConversationPanel> {
                       ),
                       const SizedBox(height: 10),
                       Flexible(
-                        child: _Thread(messages: _c.messages, accent: accent, avatar: widget.avatar),
+                        child: _Thread(
+                          messages: _c.messages,
+                          accent: accent,
+                          avatar: widget.avatar,
+                          onReplay: _replay,
+                        ),
                       ),
                       const SizedBox(height: 10),
                       Padding(
@@ -302,9 +321,11 @@ class _Header extends StatelessWidget {
     required this.avatar,
     required this.handsFree,
     required this.onToggleHandsFree,
+    this.activeEngine,
   });
   final Conversation conversation;
   final ValueNotifier<bool> speaking;
+  final ValueNotifier<String>? activeEngine;
   final Color accent;
   final Cutout? avatar;
   final bool handsFree;
@@ -336,12 +357,28 @@ class _Header extends StatelessWidget {
                   _SpeakingBars(speaking: speaking, color: accent),
                 ],
               ),
-              Text(
-                conversation.isStreaming ? 'thinking…' : '${p.identifiedAs} · ${p.voiceName}',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 13, height: 1.3, color: accent),
-              ),
+              if (activeEngine != null)
+                ValueListenableBuilder<String>(
+                  valueListenable: activeEngine!,
+                  builder: (_, engine, _) {
+                    final suffix = engine.isNotEmpty ? ' · $engine' : '';
+                    return Text(
+                      conversation.isStreaming
+                          ? 'thinking…'
+                          : '${p.identifiedAs} · ${p.speakStyle.label}$suffix',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 13, height: 1.3, color: accent),
+                    );
+                  },
+                )
+              else
+                Text(
+                  conversation.isStreaming ? 'thinking…' : '${p.identifiedAs} · ${p.speakStyle.label}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(fontSize: 13, height: 1.3, color: accent),
+                ),
             ],
           ),
         ),
@@ -439,10 +476,11 @@ class _Header extends StatelessWidget {
 /// group together; the last of a group gets the tail corner (and, for the
 /// object, its avatar).
 class _Thread extends StatelessWidget {
-  const _Thread({required this.messages, required this.accent, required this.avatar});
+  const _Thread({required this.messages, required this.accent, required this.avatar, required this.onReplay});
   final List<Message> messages;
   final Color accent;
   final Cutout? avatar;
+  final void Function(String text) onReplay;
 
   @override
   Widget build(BuildContext context) {
@@ -463,7 +501,7 @@ class _Thread extends StatelessWidget {
           padding: EdgeInsets.only(top: firstOfGroup ? 10 : 3),
           child: m.fromUser
               ? _UserBubble(text: m.text, tail: lastOfGroup, accent: accent)
-              : _ObjectBubble(message: m, tail: lastOfGroup, accent: accent, avatar: avatar),
+              : _ObjectBubble(message: m, tail: lastOfGroup, accent: accent, avatar: avatar, onReplay: onReplay),
         );
       },
     );
@@ -477,16 +515,24 @@ const _avatarSize = 28.0;
 double _bubbleMaxWidth(BuildContext context) => MediaQuery.sizeOf(context).width * 0.76;
 
 class _ObjectBubble extends StatelessWidget {
-  const _ObjectBubble({required this.message, required this.tail, required this.accent, required this.avatar});
+  const _ObjectBubble({
+    required this.message,
+    required this.tail,
+    required this.accent,
+    required this.avatar,
+    required this.onReplay,
+  });
   final Message message;
   final bool tail;
   final Color accent;
   final Cutout? avatar;
+  final void Function(String text) onReplay;
 
   @override
   Widget build(BuildContext context) {
     final waiting = message.streaming && message.text.trim().isEmpty;
     final lost = message.failed && message.text.trim().isEmpty;
+    final canReplay = !waiting && !lost && !message.streaming && message.text.trim().isNotEmpty;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.end,
       children: [
@@ -499,31 +545,38 @@ class _ObjectBubble extends StatelessWidget {
             children: [
               ConstrainedBox(
                 constraints: BoxConstraints(maxWidth: _bubbleMaxWidth(context)),
-                child: DecoratedBox(
-                  decoration: BoxDecoration(
-                    color: Palette.inkRaised,
+                child: Material(
+                  color: Palette.inkRaised,
+                  borderRadius: BorderRadius.only(
+                    topLeft: _bubbleRadius,
+                    topRight: _bubbleRadius,
+                    bottomRight: _bubbleRadius,
+                    bottomLeft: tail ? _tailRadius : _bubbleRadius,
+                  ),
+                  child: InkWell(
                     borderRadius: BorderRadius.only(
                       topLeft: _bubbleRadius,
                       topRight: _bubbleRadius,
                       bottomRight: _bubbleRadius,
                       bottomLeft: tail ? _tailRadius : _bubbleRadius,
                     ),
-                  ),
-                  child: Padding(
-                    padding: waiting
-                        ? const EdgeInsets.symmetric(horizontal: 14, vertical: 9)
-                        : const EdgeInsets.fromLTRB(14, 9, 14, 10),
-                    child: waiting
-                        ? const ThinkingOrb(state: OrbState.composing, size: 24, theme: OrbTheme.dark, semanticLabel: 'Thinking')
-                        : Text(
-                            lost ? 'I lost my words. Ask me again?' : message.text,
-                            style: TextStyle(
-                              fontFamily: voiceFont,
-                              fontSize: 18,
-                              height: 1.34,
-                              color: lost ? Palette.muted : Palette.bone,
+                    onTap: canReplay ? () => onReplay(message.text) : null,
+                    child: Padding(
+                      padding: waiting
+                          ? const EdgeInsets.symmetric(horizontal: 14, vertical: 9)
+                          : const EdgeInsets.fromLTRB(14, 9, 14, 10),
+                      child: waiting
+                          ? const ThinkingOrb(state: OrbState.composing, size: 24, theme: OrbTheme.dark, semanticLabel: 'Thinking')
+                          : Text(
+                              lost ? 'I lost my words. Ask me again?' : message.text,
+                              style: TextStyle(
+                                fontFamily: voiceFont,
+                                fontSize: 18,
+                                height: 1.34,
+                                color: lost ? Palette.muted : Palette.bone,
+                              ),
                             ),
-                          ),
+                    ),
                   ),
                 ),
               ),

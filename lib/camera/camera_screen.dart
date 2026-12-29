@@ -311,6 +311,8 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   Future<void> _openMeetPicker() async {
     if (_saved.length < 2) return;
     HapticFeedback.selectionClick();
+    await _voice.stop();
+    if (!mounted) return;
     final picked = await showModalBottomSheet<(SavedObject, SavedObject)>(
       context: context,
       backgroundColor: Palette.ink,
@@ -443,6 +445,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
             ConversationPanel(
               conversation: conversation,
               speaking: _voice.speaking,
+              activeEngine: _voice.activeEngine,
               voiceProblem: _voice.problem,
               topFraction: _hoverBand.$2,
               avatar: cutout,

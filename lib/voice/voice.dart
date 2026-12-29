@@ -52,7 +52,7 @@ class SentenceSplitter {
 /// A synthesized line ready to play: either a Gemini WAV clip with loudness
 /// envelope, or a fallback native on-device TTS item when cloud TTS is unavailable.
 class _QueuedSpeech {
-  _QueuedSpeech.clip(Speech speech)
+  _QueuedSpeech.clip(Speech speech, {required this.engine})
       : wav = encodeWav(speech.pcm, speech.sampleRate),
         envelope = loudnessEnvelope(speech.pcm, speech.sampleRate),
         fallbackText = null,
@@ -68,7 +68,8 @@ class _QueuedSpeech {
     required this.voiceKey,
     required this.style,
   })  : wav = null,
-        envelope = const [];
+        envelope = const [],
+        engine = 'Device HD';
 
   final Uint8List? wav;
   final List<double> envelope;
@@ -77,6 +78,7 @@ class _QueuedSpeech {
   final double rate;
   final String voiceKey;
   final String style;
+  final String engine;
 }
 
 const _nativeTtsChannel = MethodChannel('object_talk/tts');
@@ -174,6 +176,7 @@ Uint8List encodeWav(Uint8List pcm, int sampleRate) {
 
 /// The bits of [Voice] a conversation needs; tests swap in a fake.
 abstract interface class Speaker {
+  bool get isBusy;
   void enqueue(String line);
   Future<void> stop();
 }
@@ -193,6 +196,10 @@ class Voice implements Speaker {
   Persona? _persona;
 
   final speaking = ValueNotifier(false);
+
+  /// Name of the voice engine currently speaking (e.g. `YarnGPT`, `Khaya AI`,
+  /// `Gemini`, `Device HD`) for subtle UI feedback.
+  final activeEngine = ValueNotifier<String>('');
 
   /// Set when TTS synthesis or playback fails, so the UI can surface it.
   final problem = ValueNotifier<String?>(null);
@@ -215,6 +222,7 @@ class Voice implements Speaker {
   }
 
   /// Whether Voice is currently synthesizing, queued, or actively speaking.
+  @override
   bool get isBusy => _draining || _queue.isNotEmpty || speaking.value;
 
   /// Who is speaking; set once per conversation.
@@ -251,7 +259,7 @@ class Voice implements Speaker {
     if (style.isGhanaianLocal && KhayaTts.isConfigured && plain.isNotEmpty) {
       try {
         final speech = await KhayaTts.synthesize(plain, persona);
-        return _QueuedSpeech.clip(speech);
+        return _QueuedSpeech.clip(speech, engine: 'Khaya AI');
       } catch (e) {
         debugPrint('Khaya ${style.label} TTS unavailable, falling back: $e');
       }
@@ -259,21 +267,21 @@ class Voice implements Speaker {
     if (style.isPidgin && YarnTts.isConfigured && plain.isNotEmpty) {
       try {
         final speech = await YarnTts.synthesize(plain, persona);
-        return _QueuedSpeech.clip(speech);
+        return _QueuedSpeech.clip(speech, engine: 'YarnGPT');
       } catch (e) {
         debugPrint('YarnGPT Pidgin TTS unavailable, falling back: $e');
       }
     }
     try {
       final speech = await synthesize(text, persona);
-      return _QueuedSpeech.clip(speech);
+      return _QueuedSpeech.clip(speech, engine: 'Gemini');
     } catch (e) {
       debugPrint('Gemini TTS failed, trying backup: $e');
     }
     if (style.isPidgin && KhayaTts.isConfigured && plain.isNotEmpty) {
       try {
         final speech = await KhayaTts.synthesize(plain, persona);
-        return _QueuedSpeech.clip(speech);
+        return _QueuedSpeech.clip(speech, engine: 'Khaya AI');
       } catch (e) {
         debugPrint('Khaya Pidgin TTS unavailable, falling back to device TTS: $e');
       }
@@ -296,6 +304,7 @@ class Voice implements Speaker {
       while (_queue.isNotEmpty && generation == _generation) {
         final item = await _queue.removeAt(0);
         if (item == null || generation != _generation) continue;
+        activeEngine.value = item.engine;
         // Re-activate the audio session in case SpeechInput released it.
         await (await AudioSession.instance).setActive(true);
         if (item.wav != null) {
@@ -373,6 +382,7 @@ class Voice implements Speaker {
     await stop();
     await _player.dispose();
     speaking.dispose();
+    activeEngine.dispose();
     problem.dispose();
   }
 }
