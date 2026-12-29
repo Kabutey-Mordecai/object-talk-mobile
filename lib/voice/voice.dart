@@ -352,7 +352,7 @@ class SpeechInput {
         listenMode: ListenMode.dictation,
         partialResults: true,
         cancelOnError: true,
-        pauseFor: const Duration(seconds: 3),
+        pauseFor: const Duration(milliseconds: 1400),
         listenFor: const Duration(seconds: 45),
       ),
     );

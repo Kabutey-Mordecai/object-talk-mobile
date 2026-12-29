@@ -55,8 +55,19 @@ const _fallbackTtl = Duration(minutes: 2);
 }
 
 /// Backends in order: Gemini Developer API (works on free Spark plan) first,
-/// then Agent Platform / Vertex AI (Blaze plan).
-List<FirebaseAI> get _backends => [FirebaseAI.googleAI(), FirebaseAI.agentPlatform()];
+/// then Agent Platform / Vertex AI (Blaze plan) unless already known disabled.
+bool _agentPlatformDisabled = false;
+List<FirebaseAI> get _backends => [
+      FirebaseAI.googleAI(),
+      if (!_agentPlatformDisabled) FirebaseAI.agentPlatform(),
+    ];
+
+void _noteBackendError(FirebaseAI ai, Object e) {
+  final msg = e.toString().toLowerCase();
+  if (msg.contains('agent platform api has not been used') || msg.contains('aiplatform.googleapis.com')) {
+    _agentPlatformDisabled = true;
+  }
+}
 
 /// Gemini 3.5 Flash Lite supports `minimal` thinking for fastest chat replies;
 /// `gemini-3.8-flash` requires at least `low`.
@@ -111,6 +122,7 @@ Future<Persona> identifyObject(Uint8List image, {required String mimeType}) asyn
         debugPrint('Identify/Chat using $modelName');
         return persona;
       } on FirebaseAIException catch (e) {
+        _noteBackendError(ai, e);
         debugPrint('Identify $modelName unavailable: ${e.message}');
         firstError ??= e;
       }
@@ -184,11 +196,10 @@ class PersonaChat {
           systemInstruction: Content.system(instruction),
         )
         .startChat(history: [
-      // History must open with a user turn and alternate.
-      Content.multi([
-        InlineDataPart(mimeType, photo),
-        TextPart('This is you. You have just come alive and noticed me looking at you.'),
-      ]),
+      // History must open with a user turn and alternate. Visual details from
+      // the photo are already in systemInstruction (observations + description),
+      // so keeping chat history text-only avoids re-uploading PNG bytes every turn.
+      Content.text('You have just come alive in front of me. Say hello.'),
       Content.model([TextPart(persona.greeting)]),
       ...?priorTurns,
     ]);
@@ -259,6 +270,9 @@ Speech speechFromAudio(Uint8List bytes, String mimeType) {
 
 // The first (backend, model) pair that produced audio, with TTL for fallbacks.
 (FirebaseAI, String, DateTime?)? _tts;
+DateTime? _ttsUnavailableUntil;
+const _ttsAttemptTimeout = Duration(seconds: 5);
+const _ttsCooldown = Duration(minutes: 5);
 
 (FirebaseAI, String)? _activeTts() {
   final cached = _tts;
@@ -273,6 +287,12 @@ Speech speechFromAudio(Uint8List bytes, String mimeType) {
 /// Speak [text] in [persona]'s voice and accent with Gemini TTS. `<laugh>`-style
 /// tags in [text] are performed rather than read.
 Future<Speech> synthesize(String text, Persona persona) async {
+  // If cloud TTS recently failed across all models (e.g. free-tier quota), fail
+  // fast so Voice falls back to instant native TTS instead of hanging 10+ s.
+  if (_ttsUnavailableUntil != null && DateTime.now().isBefore(_ttsUnavailableUntil!)) {
+    throw StateError('Cloud TTS cooling down; using device TTS');
+  }
+
   Future<Speech> run(FirebaseAI ai, String modelName) async {
     final model = ai.generativeModel(
       model: modelName,
@@ -282,14 +302,24 @@ Future<Speech> synthesize(String text, Persona persona) async {
       ),
     );
     final clock = Stopwatch()..start();
-    final response = await model.generateContent([Content.text(ttsPromptForModel(modelName, text, persona))]);
+    final response = await model
+        .generateContent([Content.text(ttsPromptForModel(modelName, text, persona))])
+        .timeout(_ttsAttemptTimeout);
     debugPrint('timing tts ($modelName): ${clock.elapsedMilliseconds} ms for ${text.length} chars');
     final audio = response.inlineDataParts.where((p) => p.mimeType.startsWith('audio/')).firstOrNull;
     if (audio == null) throw const PersonaFormatException('TTS returned no audio');
     return speechFromAudio(audio.bytes, audio.mimeType);
   }
 
-  if (_activeTts() case (final ai, final modelName)) return run(ai, modelName);
+  if (_activeTts() case (final ai, final modelName)) {
+    try {
+      return await run(ai, modelName);
+    } catch (e) {
+      // Cached TTS model timed out or rate-limited; clear and re-probe once.
+      _tts = null;
+      debugPrint('Cached TTS $modelName failed: $e');
+    }
+  }
 
   final errors = <String>[];
   for (final ai in _backends) {
@@ -298,14 +328,16 @@ Future<Speech> synthesize(String text, Persona persona) async {
         final speech = await run(ai, modelName);
         final isPrimary = modelName == ttsModels.first;
         _tts = (ai, modelName, isPrimary ? null : DateTime.now().add(_fallbackTtl));
+        _ttsUnavailableUntil = null;
         debugPrint('TTS using $modelName');
         return speech;
-      } on FirebaseAIException catch (e) {
-        // Model not served on this backend (or not enabled): try the next one.
-        debugPrint('TTS $modelName unavailable: ${e.message}');
-        errors.add('$modelName: ${e.message}');
+      } catch (e) {
+        _noteBackendError(ai, e);
+        debugPrint('TTS $modelName unavailable: $e');
+        errors.add('$modelName: $e');
       }
     }
   }
+  _ttsUnavailableUntil = DateTime.now().add(_ttsCooldown);
   throw StateError('No TTS model worked. ${errors.join(' | ')}');
 }
