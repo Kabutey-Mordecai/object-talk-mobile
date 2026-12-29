@@ -8,6 +8,7 @@ import 'package:flutter_thinking_orbs/flutter_thinking_orbs.dart';
 
 import '../ai/gemini.dart';
 import '../ai/persona.dart';
+import '../storage/meeting_store.dart';
 import '../storage/object_store.dart';
 import '../ui/quote_card.dart';
 import '../ui/theme.dart';
@@ -77,10 +78,12 @@ class MeetScreen extends StatefulWidget {
     super.key,
     required this.participants,
     this.vibe = SquadVibe.rivals,
+    this.initialMeeting,
   });
 
   final List<SavedObject> participants;
   final SquadVibe vibe;
+  final SavedMeeting? initialMeeting;
 
   @override
   State<MeetScreen> createState() => _MeetScreenState();
@@ -93,11 +96,14 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
   final _voice = Voice();
   final _sfx = SfxPlayer();
   final _speech = SpeechInput();
+  final _meetingStore = MeetingStore();
   final _nudgeController = TextEditingController();
   final _turns = <_GroupTurn>[];
   final _recordedClips = <RecordedTurnClip>[];
   final _floatingReactions = <_FloatingReaction>[];
   final _rng = math.Random();
+  late final String _meetingId = widget.initialMeeting?.id ?? MeetingStore.newId();
+  String? _savedVideoPath;
   bool _sfxMuted = false;
   bool _recordNextClip = true;
   int _lastSpokenIdx = 0;
@@ -160,6 +166,12 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
       // Keep the entire banter session (up to 24 turns / ~2 minutes).
       if (_recordedClips.length > 24) _recordedClips.removeAt(0);
     };
+    _savedVideoPath = widget.initialMeeting?.videoPath;
+    if (widget.initialMeeting != null) {
+      for (final t in widget.initialMeeting!.turns) {
+        _turns.add(_GroupTurn(speakerIndex: t.speakerIndex, text: t.text));
+      }
+    }
     _chats = [
       for (var i = 0; i < _count; i++)
         PersonaChat(
@@ -178,7 +190,13 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
       _stageTick.value++;
     })
       ..start();
-    unawaited(_runNextTurn());
+    // If reopening a past meeting, start paused so the user can read or tap
+    // Play / Share Video immediately; fresh meetings kick off right away.
+    if (widget.initialMeeting != null && _turns.isNotEmpty) {
+      _autoPlay = false;
+    } else {
+      unawaited(_runNextTurn());
+    }
   }
 
   static const _partyModes = <({String label, String prompt})>[
@@ -488,6 +506,7 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
           _autoTurnsSinceHuman++;
         });
         if (spoken.isNotEmpty) {
+          _persistMeeting();
           _maybePlayAutoSfx(spoken);
           _speakAs(speakerIdx, spoken, triggerNext: true);
           // Pre-fetch the next speaker's Gemini text while this speaker talks!
@@ -501,6 +520,27 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
         }
       }
     }
+  }
+
+  void _persistMeeting() {
+    final completed = _turns
+        .where((t) => !t.streaming && t.text.trim().isNotEmpty)
+        .map((t) => SavedMeetingTurn(speakerIndex: t.speakerIndex, text: t.text))
+        .toList();
+    if (completed.isEmpty) return;
+    unawaited(
+      _meetingStore.save(SavedMeeting(
+        id: _meetingId,
+        title: _roomTitle,
+        vibeName: widget.vibe.name,
+        vibeLabel: widget.vibe.label,
+        participantIds: widget.participants.map((p) => p.id).toList(),
+        participantNames: _personas.map((p) => p.characterName).toList(),
+        turns: completed,
+        updatedAt: DateTime.now(),
+        videoPath: _savedVideoPath,
+      )),
+    );
   }
 
   void _speakAs(int speakerIdx, String text, {required bool triggerNext}) {
@@ -673,6 +713,17 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
 
   Future<void> _shareVideoClip() async {
     if (_recordedClips.isEmpty) {
+      // If reopening an old meeting that already has an exported MP4, share & save it!
+      if (_savedVideoPath != null && _savedVideoPath!.isNotEmpty) {
+        final saved = await saveVideoToGallery(_savedVideoPath!);
+        if (mounted && saved) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Saved to Gallery → Movies/Object Talk!'),
+          ));
+        }
+        await shareExistingVideo(_savedVideoPath!, _roomTitle);
+        return;
+      }
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
         content: Text('Let the objects finish a YarnGPT, Khaya, or Gemini voice line first!'),
       ));
@@ -694,27 +745,37 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
             ),
             SizedBox(width: 16),
             Expanded(
-              child: Text('Rendering 9:16 video clip…', style: TextStyle(color: Palette.bone)),
+              child: Text('Saving 9:16 video to Gallery…', style: TextStyle(color: Palette.bone)),
             ),
           ],
         ),
       ),
     );
+    String? exportedPath;
     try {
-      await exportAndShareGroupVideo(
+      exportedPath = await exportAndShareGroupVideo(
         personas: _personas,
         cutouts: widget.participants.map((p) => p.cutout).toList(),
         clips: List<RecordedTurnClip>.of(_recordedClips),
         vibeLabel: widget.vibe.label,
         mvpIndex: _mvpIndex,
       );
+      _savedVideoPath = exportedPath;
+      _persistMeeting();
     } catch (e) {
       debugPrint('Share video clip failed: $e');
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Video export failed: $e')));
       }
     } finally {
-      if (mounted) Navigator.of(context, rootNavigator: true).pop();
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).pop();
+        if (exportedPath != null) {
+          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+            content: Text('Video saved to Gallery → Movies/Object Talk!'),
+          ));
+        }
+      }
     }
   }
 

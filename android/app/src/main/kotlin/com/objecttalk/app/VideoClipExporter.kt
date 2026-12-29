@@ -1,5 +1,6 @@
 package com.objecttalk.app
 
+import android.content.ContentValues
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -15,10 +16,14 @@ import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.media.MediaMuxer
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import java.io.File
+import java.io.FileInputStream
 import java.nio.ByteBuffer
 import kotlin.math.PI
 import kotlin.math.max
@@ -65,7 +70,9 @@ object VideoClipExporter {
     ): String {
         val totalDurationMs = segments.maxOfOrNull { it.startMs + it.durationMs }?.coerceAtLeast(1000) ?: 1000
         val totalFrames = max(1, (totalDurationMs * FPS) / 1000)
-        val outFile = File(context.cacheDir, "object_talk_clip_${System.currentTimeMillis()}.mp4")
+        val videosDir = File(context.filesDir, "saved_videos").apply { if (!exists()) mkdirs() }
+        val fileName = "ObjectTalk_${System.currentTimeMillis()}.mp4"
+        val outFile = File(videosDir, fileName)
 
         val bitmaps = participants.map { p ->
             if (p.pngBytes.isNotEmpty()) BitmapFactory.decodeByteArray(p.pngBytes, 0, p.pngBytes.size) else null
@@ -107,7 +114,42 @@ object VideoClipExporter {
         } finally {
             muxer.release()
         }
+        // Also copy straight into the phone's Gallery (Movies/Object Talk) so the
+        // user can always find & upload it from Photos / Gallery / TikTok / WhatsApp.
+        saveToGallery(context, outFile, fileName)
         return outFile.absolutePath
+    }
+
+    /** Copies [sourceFile] into Android's public Movies/Object Talk Gallery album. */
+    fun saveToGallery(context: Context, sourceFile: File, displayName: String): Boolean {
+        return try {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val values = ContentValues().apply {
+                    put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
+                    put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                    put(MediaStore.Video.Media.RELATIVE_PATH, "${Environment.DIRECTORY_MOVIES}/Object Talk")
+                    put(MediaStore.Video.Media.IS_PENDING, 1)
+                }
+                val resolver = context.contentResolver
+                val uri = resolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values) ?: return false
+                resolver.openOutputStream(uri)?.use { out ->
+                    FileInputStream(sourceFile).use { input -> input.copyTo(out) }
+                }
+                values.clear()
+                values.put(MediaStore.Video.Media.IS_PENDING, 0)
+                resolver.update(uri, values, null, null)
+                true
+            } else {
+                val moviesDir = File(
+                    Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MOVIES),
+                    "Object Talk",
+                ).apply { if (!exists()) mkdirs() }
+                sourceFile.copyTo(File(moviesDir, displayName), overwrite = true)
+                true
+            }
+        } catch (_: Throwable) {
+            false
+        }
     }
 
     private data class EncodedPacket(val data: ByteArray, val info: MediaCodec.BufferInfo)

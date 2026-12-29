@@ -151,6 +151,16 @@ class MainActivity : FlutterActivity() {
 
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "object_talk/video")
             .setMethodCallHandler { call, result ->
+                if (call.method == "saveToGallery") {
+                    val path = call.argument<String>("path").orEmpty()
+                    if (path.isBlank()) return@setMethodCallHandler result.success(false)
+                    ioExecutor.execute {
+                        val file = java.io.File(path)
+                        val ok = file.exists() && VideoClipExporter.saveToGallery(applicationContext, file, file.name)
+                        mainHandler.post { result.success(ok) }
+                    }
+                    return@setMethodCallHandler
+                }
                 if (call.method != "exportClip") return@setMethodCallHandler result.notImplemented()
                 val rawParticipants = call.argument<List<Map<String, Any?>>>("participants").orEmpty()
                 val rawSegments = call.argument<List<Map<String, Any?>>>("segments").orEmpty()

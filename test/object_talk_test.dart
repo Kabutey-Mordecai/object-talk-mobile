@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:object_talk/ai/gemini.dart';
 import 'package:object_talk/ai/persona.dart';
 import 'package:object_talk/conversation/conversation.dart';
+import 'package:object_talk/storage/meeting_store.dart';
 import 'package:object_talk/storage/object_store.dart';
 import 'package:object_talk/ui/quote_card.dart';
 import 'package:object_talk/video/video_exporter.dart';
@@ -544,5 +545,29 @@ void main() {
     expect(stitched.segments[0]['startMs'], 0);
     expect(stitched.segments[1]['startMs'], closeTo(1250, 5));
     expect(stitched.pcm.lengthInBytes, greaterThan(44100 * 4));
+  });
+
+  test('MeetingStore saves, reloads, and deletes past meetings with videoPath', () async {
+    final tmp = await Directory.systemTemp.createTemp('meeting_store_test');
+    addTearDown(() => tmp.delete(recursive: true));
+    final store = MeetingStore(root: tmp);
+    final meeting = SavedMeeting(
+      id: 'meet_1',
+      title: 'Kofi & Ama',
+      vibeName: 'rivals',
+      vibeLabel: '⚔️ Rivals',
+      participantIds: const ['obj_1', 'obj_2'],
+      participantNames: const ['Kofi', 'Ama'],
+      turns: const [SavedMeetingTurn(speakerIndex: 0, text: 'Tweaa!')],
+      updatedAt: DateTime(2026, 12, 29),
+      videoPath: '/tmp/test.mp4',
+    );
+    await store.save(meeting);
+    final loaded = await store.loadAll();
+    expect(loaded, hasLength(1));
+    expect(loaded.single.title, 'Kofi & Ama');
+    expect(loaded.single.videoPath, '/tmp/test.mp4');
+    await store.delete('meet_1');
+    expect(await store.loadAll(), isEmpty);
   });
 }

@@ -20,8 +20,10 @@ import '../ai/persona.dart';
 import '../auth/auth.dart';
 import '../conversation/conversation.dart';
 import '../conversation/conversation_panel.dart';
+import '../storage/meeting_store.dart';
 import '../storage/object_store.dart';
 import '../ui/theme.dart';
+import '../video/video_exporter.dart';
 import '../vision/cutout.dart';
 import '../voice/voice.dart';
 import 'meet_screen.dart';
@@ -46,7 +48,9 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   ARSessionManager? _session;
   final _voice = Voice();
   final _store = ObjectStore();
+  final _meetingStore = MeetingStore();
   List<SavedObject> _saved = const [];
+  List<SavedMeeting> _meetings = const [];
   String? _activeSavedId;
   SpeakStyle _speakStyle = SpeakStyle.ghanaPidgin;
   _Phase _phase = _Phase.ready;
@@ -70,8 +74,16 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   }
 
   Future<void> _refreshSaved({bool syncCloud = false}) async {
-    final items = await _store.loadAll(includePhotos: false);
-    if (mounted) setState(() => _saved = items);
+    final [items, meetings] = await Future.wait([
+      _store.loadAll(includePhotos: false),
+      _meetingStore.loadAll(),
+    ]);
+    if (mounted) {
+      setState(() {
+        _saved = items as List<SavedObject>;
+        _meetings = meetings as List<SavedMeeting>;
+      });
+    }
     if (syncCloud) {
       final synced = await _store.syncFromCloud(includePhotos: false);
       if (mounted) setState(() => _saved = synced);
@@ -328,6 +340,56 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
       context,
       MaterialPageRoute<void>(builder: (_) => MeetScreen(participants: hydrated, vibe: picked.vibe)),
     );
+    unawaited(_refreshSaved());
+  }
+
+  Future<void> _openSavedMeeting(SavedMeeting meeting) async {
+    HapticFeedback.selectionClick();
+    await _voice.stop();
+    final byId = {for (final o in _saved) o.id: o};
+    final matched = [
+      for (final id in meeting.participantIds)
+        if (byId[id] != null) byId[id]!,
+    ];
+    if (matched.length < 2) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Some objects from this meeting were removed.'),
+        ));
+      }
+      return;
+    }
+    final hydrated = await Future.wait(matched.map(_store.hydrate));
+    if (!mounted) return;
+    final vibe = SquadVibe.values.firstWhere(
+      (v) => v.name == meeting.vibeName,
+      orElse: () => SquadVibe.rivals,
+    );
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => MeetScreen(participants: hydrated, vibe: vibe, initialMeeting: meeting),
+      ),
+    );
+    unawaited(_refreshSaved());
+  }
+
+  Future<void> _downloadMeetingVideo(SavedMeeting meeting) async {
+    final path = meeting.videoPath;
+    if (path == null || !meeting.hasVideo) return;
+    HapticFeedback.mediumImpact();
+    final saved = await saveVideoToGallery(path);
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+        content: Text(saved ? 'Video saved to Gallery → Movies/Object Talk!' : 'Sharing saved video…'),
+      ));
+    }
+    await shareExistingVideo(path, meeting.title);
+  }
+
+  Future<void> _deleteMeeting(SavedMeeting meeting) async {
+    await _meetingStore.delete(meeting.id);
+    unawaited(_refreshSaved());
   }
 
   Future<void> _goHome() async {
@@ -390,12 +452,16 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
           if (_phase == _Phase.ready)
             ReadyHome(
               saved: _saved,
+              meetings: _meetings,
               speakStyle: _speakStyle,
               onStyleChanged: (s) => setState(() => _speakStyle = s),
               onStart: _openCamera,
               onOpenSaved: _openSaved,
               onDeleteSaved: _deleteSaved,
               onMeet: _saved.length >= 2 ? _openMeetPicker : null,
+              onOpenMeeting: _openSavedMeeting,
+              onDownloadMeetingVideo: _downloadMeetingVideo,
+              onDeleteMeeting: _deleteMeeting,
             )
           else if (_phase == _Phase.live)
             ARView(

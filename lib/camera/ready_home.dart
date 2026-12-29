@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../ai/persona.dart';
+import '../storage/meeting_store.dart';
 import '../storage/object_store.dart';
 import '../ui/orb.dart';
 import '../ui/splash.dart';
@@ -11,27 +12,35 @@ import 'meet_screen.dart';
 
 /// Fast, lightweight home screen shown on launch so the app opens immediately
 /// without blocking on ARCore/camera initialization until the user taps Scan.
-/// Also displays previously scanned objects ("Remember objects") and a button
-/// to let two saved objects meet and talk to each other.
+/// Also displays previously scanned objects ("Remember objects"), past group
+/// meetings & exported videos, and a button to start a new Group Chat.
 class ReadyHome extends StatelessWidget {
   const ReadyHome({
     super.key,
     required this.saved,
+    this.meetings = const [],
     required this.speakStyle,
     required this.onStyleChanged,
     required this.onStart,
     required this.onOpenSaved,
     required this.onDeleteSaved,
     required this.onMeet,
+    this.onOpenMeeting,
+    this.onDownloadMeetingVideo,
+    this.onDeleteMeeting,
   });
 
   final List<SavedObject> saved;
+  final List<SavedMeeting> meetings;
   final SpeakStyle speakStyle;
   final void Function(SpeakStyle) onStyleChanged;
   final VoidCallback onStart;
   final void Function(SavedObject) onOpenSaved;
   final void Function(SavedObject) onDeleteSaved;
   final VoidCallback? onMeet;
+  final void Function(SavedMeeting)? onOpenMeeting;
+  final void Function(SavedMeeting)? onDownloadMeetingVideo;
+  final void Function(SavedMeeting)? onDeleteMeeting;
 
   @override
   Widget build(BuildContext context) {
@@ -117,7 +126,80 @@ class ReadyHome extends StatelessWidget {
                     },
                   ),
                 ),
-                const SizedBox(height: 14),
+                const SizedBox(height: 12),
+                if (meetings.isNotEmpty) ...[
+                  const Text(
+                    'Past Meetings & Videos',
+                    style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Palette.muted),
+                  ),
+                  const SizedBox(height: 6),
+                  SizedBox(
+                    height: 66,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      itemCount: meetings.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 8),
+                      itemBuilder: (context, i) {
+                        final m = meetings[i];
+                        return Material(
+                          color: Palette.inkRaised,
+                          borderRadius: BorderRadius.circular(14),
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(14),
+                            onTap: onOpenMeeting == null ? null : () => onOpenMeeting!(m),
+                            onLongPress: onDeleteMeeting == null ? null : () => onDeleteMeeting!(m),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: Palette.inkLine),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      ConstrainedBox(
+                                        constraints: const BoxConstraints(maxWidth: 160),
+                                        child: Text(
+                                          m.title,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontFamily: voiceFont,
+                                            fontSize: 16,
+                                            color: Palette.bone,
+                                          ),
+                                        ),
+                                      ),
+                                      Text(
+                                        '${m.vibeLabel} · ${m.turns.length} lines',
+                                        style: const TextStyle(fontSize: 11, color: Palette.muted),
+                                      ),
+                                    ],
+                                  ),
+                                  if (m.hasVideo && onDownloadMeetingVideo != null) ...[
+                                    const SizedBox(width: 8),
+                                    IconButton(
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+                                      tooltip: 'Save to Gallery & Share Video',
+                                      icon: Icon(Icons.download_rounded, color: splashOrbColor, size: 20),
+                                      onPressed: () => onDownloadMeetingVideo!(m),
+                                    ),
+                                  ],
+                                ],
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                ],
               ],
               if (saved.isEmpty) ...[
                 Text(

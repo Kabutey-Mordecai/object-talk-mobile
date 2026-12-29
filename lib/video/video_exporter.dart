@@ -104,9 +104,10 @@ Uint8List resamplePcm16(Uint8List pcm, int fromRate, int toRate) {
 }
 
 /// Exports the latest recorded Group Chat turns into a vertical 9:16 MP4
-/// (720×1280, H.264 + AAC) via Android's native `MediaCodec` + `MediaMuxer`
-/// and opens the OS share sheet straight to WhatsApp Status / TikTok / Reels.
-Future<void> exportAndShareGroupVideo({
+/// (720×1280, H.264 + AAC) via Android's native `MediaCodec` + `MediaMuxer`,
+/// saves a permanent copy into the phone's Gallery (`Movies/Object Talk`),
+/// opens the OS share sheet, and returns the saved MP4 file path.
+Future<String> exportAndShareGroupVideo({
   required List<Persona> personas,
   required List<Cutout> cutouts,
   required List<RecordedTurnClip> clips,
@@ -146,6 +147,23 @@ Future<void> exportAndShareGroupVideo({
     ShareParams(
       files: [XFile(mp4Path, mimeType: 'video/mp4')],
       text: '$names going off in Object Talk! 🎬',
+    ),
+  );
+  return mp4Path;
+}
+
+/// Re-saves an already-exported MP4 file into Android's Gallery (`Movies/Object Talk`).
+Future<bool> saveVideoToGallery(String mp4Path) async {
+  final ok = await _videoChannel.invokeMethod<bool>('saveToGallery', {'path': mp4Path});
+  return ok == true;
+}
+
+/// Shares an already-exported MP4 file via the OS share sheet.
+Future<void> shareExistingVideo(String mp4Path, String title) async {
+  await SharePlus.instance.share(
+    ShareParams(
+      files: [XFile(mp4Path, mimeType: 'video/mp4')],
+      text: '$title — Object Talk 🎬',
     ),
   );
 }
