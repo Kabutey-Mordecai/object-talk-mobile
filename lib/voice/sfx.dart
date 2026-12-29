@@ -37,17 +37,17 @@ Uint8List generateSfxWav(SfxType type) {
   double durationSec;
   switch (type) {
     case SfxType.boom:
-      durationSec = 0.65;
+      durationSec = 0.85;
     case SfxType.fanfare:
-      durationSec = 0.70;
+      durationSec = 0.85;
     case SfxType.fire:
-      durationSec = 0.42;
-    case SfxType.drop:
-      durationSec = 0.60;
-    case SfxType.gasp:
       durationSec = 0.55;
+    case SfxType.drop:
+      durationSec = 0.75;
+    case SfxType.gasp:
+      durationSec = 0.65;
     case SfxType.pop:
-      durationSec = 0.24;
+      durationSec = 0.32;
   }
 
   final count = (sr * durationSec).round();
@@ -65,58 +65,61 @@ Uint8List generateSfxWav(SfxType type) {
 
     switch (type) {
       case SfxType.boom:
-        // Sub-bass pitch dive 125 Hz -> 36 Hz + subtle warm punch transient.
-        final freq = 36.0 + 89.0 * math.exp(-t * 9.5);
+        // Loud Vine-style bass boom (160 Hz -> 48 Hz + punchy harmonic crunch
+        // that cuts clearly through phone speakers).
+        final freq = 48.0 + 112.0 * math.exp(-t * 8.0);
         phase1 += 2 * math.pi * freq / sr;
-        final env = attack * math.exp(-t * 4.4);
+        final env = attack * math.exp(-t * 3.4);
         final white = (rng.nextDouble() * 2 - 1);
-        lpNoise = lpNoise * 0.85 + white * 0.15;
-        final thump = lpNoise * math.exp(-t * 32.0) * 0.5;
-        sample = (math.sin(phase1) * 0.82 + math.sin(phase1 * 2) * 0.18 + thump) * env;
+        lpNoise = lpNoise * 0.75 + white * 0.25;
+        final thump = lpNoise * math.exp(-t * 22.0) * 0.75;
+        final raw = (math.sin(phase1) * 0.9 + math.sin(phase1 * 2) * 0.45 + math.sin(phase1 * 3) * 0.2 + thump) * env;
+        sample = (raw * 1.35).clamp(-0.98, 0.98);
 
       case SfxType.fanfare:
-        // Quick royal major arpeggio (C5 -> E5 -> G5 -> C6) with warm harmonics.
-        final noteIdx = (t / 0.11).floor().clamp(0, 3);
+        // Bright brassy royal fanfare (C5 -> E5 -> G5 -> C6).
+        final noteIdx = (t / 0.13).floor().clamp(0, 3);
         const freqs = [523.25, 659.25, 783.99, 1046.50];
         final freq = freqs[noteIdx];
         phase1 += 2 * math.pi * freq / sr;
         phase2 += 2 * math.pi * (freq * 1.5) / sr;
-        final env = attack * math.exp(-(t - noteIdx * 0.11).clamp(0.0, 1.0) * 5.2) * (1.0 - p * 0.25);
-        sample = (math.sin(phase1) * 0.65 + math.sin(phase1 * 2) * 0.22 + math.sin(phase2) * 0.13) * env * 0.72;
+        final env = attack * math.exp(-(t - noteIdx * 0.13).clamp(0.0, 1.0) * 3.8) * (1.0 - p * 0.2);
+        sample = (math.sin(phase1) * 0.72 + math.sin(phase1 * 2) * 0.32 + math.sin(phase2) * 0.20) * env * 0.95;
 
       case SfxType.fire:
-        // Filtered noise sizzle + rising sting.
+        // Crisp comic burn airhorn-sizzle sting.
         final white = (rng.nextDouble() * 2 - 1);
-        lpNoise = lpNoise * 0.55 + white * 0.45;
-        final freq = 320.0 + 540.0 * p;
+        lpNoise = lpNoise * 0.45 + white * 0.55;
+        final freq = 420.0 + 620.0 * p;
         phase1 += 2 * math.pi * freq / sr;
-        final env = attack * math.exp(-t * 6.5);
-        sample = (lpNoise * 0.55 + math.sin(phase1) * 0.35) * env * 0.75;
+        final env = attack * math.exp(-t * 4.5);
+        sample = (lpNoise * 0.65 + math.sin(phase1) * 0.50 + math.sin(phase1 * 2) * 0.25) * env * 0.95;
 
       case SfxType.drop:
-        // Classic two-step comic descending wah-wah drop.
-        final freq = t < 0.25
-            ? 392.0 - 45.0 * (t / 0.25)
-            : 311.0 - 135.0 * ((t - 0.25) / 0.35);
+        // Loud classic two-step comic wah-wah trombone drop.
+        final freq = t < 0.30
+            ? 415.0 - 55.0 * (t / 0.30)
+            : 330.0 - 150.0 * ((t - 0.30) / 0.45);
         phase1 += 2 * math.pi * freq / sr;
-        final env = attack * math.exp(-t * 3.8);
-        sample = (math.sin(phase1) * 0.68 + math.sin(phase1 * 3) * 0.20) * env * 0.72;
+        final env = attack * math.exp(-t * 2.8);
+        sample = (math.sin(phase1) * 0.78 + math.sin(phase1 * 2) * 0.32 + math.sin(phase1 * 3) * 0.18) * env * 0.95;
 
       case SfxType.gasp:
-        // Dramatic minor suspense chord hit (D4 + F4 + Ab4).
-        final env = attack * math.exp(-t * 4.8);
-        sample = (math.sin(2 * math.pi * 293.66 * t) * 0.40 +
-                math.sin(2 * math.pi * 349.23 * t) * 0.35 +
-                math.sin(2 * math.pi * 415.30 * t) * 0.35) *
+        // Loud dramatic dun-dun suspense chord hit.
+        final env = attack * math.exp(-t * 3.6);
+        sample = (math.sin(2 * math.pi * 293.66 * t) * 0.48 +
+                math.sin(2 * math.pi * 349.23 * t) * 0.42 +
+                math.sin(2 * math.pi * 415.30 * t) * 0.42 +
+                math.sin(2 * math.pi * 587.33 * t) * 0.24) *
             env *
-            0.70;
+            0.95;
 
       case SfxType.pop:
-        // Crisp upward comic bubble pop (280 Hz -> 860 Hz).
-        final freq = 280.0 + 580.0 * (1.0 - math.exp(-t * 24.0));
+        // Crisp comic double-pop chime (360 Hz -> 1100 Hz).
+        final freq = 360.0 + 740.0 * (1.0 - math.exp(-t * 20.0));
         phase1 += 2 * math.pi * freq / sr;
-        final env = attack * math.exp(-t * 16.0);
-        sample = (math.sin(phase1) * 0.8 + math.sin(phase1 * 2) * 0.2) * env * 0.75;
+        final env = attack * math.exp(-t * 10.5);
+        sample = (math.sin(phase1) * 0.85 + math.sin(phase1 * 2) * 0.30) * env * 0.95;
     }
 
     final clamped = sample.clamp(-1.0, 1.0);
@@ -142,7 +145,7 @@ class SfxPlayer {
     try {
       var path = _files[type];
       if (path == null || !File(path).existsSync()) {
-        final file = File('${Directory.systemTemp.path}/object_talk_sfx_${type.name}.wav');
+        final file = File('${Directory.systemTemp.path}/object_talk_sfx_v2_${type.name}.wav');
         if (!file.existsSync()) {
           await file.writeAsBytes(generateSfxWav(type), flush: true);
         }
@@ -151,7 +154,7 @@ class SfxPlayer {
       }
       if (_disposed) return;
       await _player.stop();
-      await _player.setVolume(0.55);
+      await _player.setVolume(1.0);
       await _player.setFilePath(path);
       unawaited(_player.play());
     } catch (e) {

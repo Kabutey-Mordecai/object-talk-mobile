@@ -234,13 +234,18 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
     }
     final vibeLine = widget.vibe.directiveFor(selfIndex, _personas.first.characterName);
     return '''
-SPECIAL MOMENT — GROUP CHAT WITH OTHER OBJECTS IN THE ROOM:
-You are hanging out live with ${others.join(' | ')}.
+COMEDY GROUP BANTER ROOM (NOT A POLITE CHATBOT!):
+You are live on stage roasting and laughing with ${others.join(' | ')}.
 $vibeLine
-Treat this like a lively, hilarious group of friends / friendly rivals bantering in real life:
-- React directly to what the others in the room just said — form cheeky alliances, playfully roast someone BY NAME using their actual visible traits or age above, defend yourself with sharp comebacks, or jump in with a hot take.
-- NEVER apologize or agree meekly when roasted — always clap back with dramatic comedic flair!
-- Keep it witty, bold, and genuinely funny (2 to 3 punchy spoken sentences, plain spoken text, no markdown, no name prefix, zero profanity).
+
+HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
+- LAUGH OUT LOUD IN YOUR WORDS ("Hahaha!", "Hahahaha!", "Ei!", "Ah?!", "Tweaa!") so the voice literally laughs and reacts!
+- NEVER give boring, polite, or factual product descriptions. Every single line must be a comedic reaction, cheeky accusation, boast, mock-imitation, or clapback aimed at a SPECIFIC person in the room by name!
+- Example vibe:
+  * "Hahaha! Wait o, Kofi you dey talk say you be boss when your handle dey shake like old trotro?!"
+  * "Tweaa! Ama, stop capping! Everybody saw you hiding under the sofa yesterday!"
+  * "Hahahaha! Chale, leave me alone o — at least the human actually uses me every morning!"
+- Keep it punchy (1 to 3 lively spoken sentences, plain spoken text, no markdown, no name prefix, zero profanity).
 ''';
   }
 
@@ -386,6 +391,34 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
         'Jump in as ${speakerPersona.characterName} — react directly to them in character!$spiceNote$mvpNote$crowdNote$langRule';
   }
 
+  /// Picks the next speaker organically instead of a rigid 0->1->2->0 loop:
+  /// if [lastText] directly calls out another participant by name, that target
+  /// jumps in to clap back (~75% of the time); otherwise pick a random other
+  /// participant so the banter feels spontaneous and unpredictable.
+  int _pickNextSpeaker(int currentSpeaker, String lastText) {
+    final others = [
+      for (var i = 0; i < _count; i++)
+        if (i != currentSpeaker) i,
+    ];
+    if (others.length <= 1) return others.first;
+    final lower = lastText.toLowerCase();
+    final calledOut = others.where((i) => lower.contains(_personas[i].characterName.toLowerCase())).toList();
+    if (calledOut.isNotEmpty && _rng.nextDouble() < 0.78) {
+      return calledOut[_rng.nextInt(calledOut.length)];
+    }
+    return others[_rng.nextInt(others.length)];
+  }
+
+  void _maybePlayAutoSfx(String spoken) {
+    final lower = spoken.toLowerCase();
+    if (lower.contains('tweaa') || lower.contains('azaa') || lower.contains('capping')) {
+      unawaited(_sfx.play(SfxType.fire));
+    } else if (lower.contains('hahaha') || lower.contains('hehehe')) {
+      unawaited(_sfx.play(SfxType.pop));
+    } else if (lower.contains('ei!') || lower.contains('ah?!') || lower.contains('shock')) {
+      unawaited(_sfx.play(SfxType.gasp));
+    }
+  }
   void _startPrefetch(int nextIdx) {
     if (_disposed || !_autoPlay || _autoTurnsSinceHuman >= _maxAutoTurns) return;
     final gen = ++_prefetchGen;
@@ -446,15 +479,16 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
       }
     } finally {
       if (!_disposed && mounted) {
-        final nextIdx = (speakerIdx + 1) % _count;
+        final spoken = raw.toString().trim();
+        final nextIdx = _pickNextSpeaker(speakerIdx, spoken);
         setState(() {
           turn.streaming = false;
           _generating = false;
           _nextSpeaker = nextIdx;
           _autoTurnsSinceHuman++;
         });
-        final spoken = raw.toString().trim();
         if (spoken.isNotEmpty) {
+          _maybePlayAutoSfx(spoken);
           _speakAs(speakerIdx, spoken, triggerNext: true);
           // Pre-fetch the next speaker's Gemini text while this speaker talks!
           _startPrefetch(nextIdx);
