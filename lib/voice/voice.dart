@@ -200,11 +200,43 @@ class Voice implements Speaker {
   String? yarnVoiceOverride;
   String? khayaSpeakerOverride;
 
-  final speaking = ValueNotifier(false);
+  /// Optional callback fired when the OS interrupts audio (e.g. incoming phone
+  /// call or WhatsApp call) so screens like Group Chat can pause auto-play.
+  VoidCallback? onInterrupted;
+
+  StreamSubscription<AudioInterruptionEvent>? _interruptionSub;
+  StreamSubscription<void>? _noisySub;
+  bool _disposed = false;
+
+  Voice() {
+    unawaited(_attachAudioSessionListeners());
+  }
+
+  Future<void> _attachAudioSessionListeners() async {
+    try {
+      final session = await AudioSession.instance;
+      if (_disposed) return;
+      _interruptionSub = session.interruptionEventStream.listen((event) {
+        if (event.begin) {
+          onInterrupted?.call();
+          unawaited(stop());
+        }
+      });
+      _noisySub = session.becomingNoisyEventStream.listen((_) {
+        onInterrupted?.call();
+        unawaited(stop());
+      });
+    } catch (_) {
+      // Unit-test / non-platform environment without audio_session plugin.
+    }
+  }
 
   /// Name of the voice engine currently speaking (e.g. `YarnGPT`, `Khaya AI`,
   /// `Gemini`, `Device HD`) for subtle UI feedback.
   final activeEngine = ValueNotifier<String>('');
+
+  /// Whether the object is currently speaking out loud.
+  final speaking = ValueNotifier(false);
 
   /// Set when TTS synthesis or playback fails, so the UI can surface it.
   final problem = ValueNotifier<String?>(null);
@@ -407,6 +439,9 @@ class Voice implements Speaker {
   }
 
   Future<void> dispose() async {
+    _disposed = true;
+    await _interruptionSub?.cancel();
+    await _noisySub?.cancel();
     await stop();
     await _player.dispose();
     speaking.dispose();

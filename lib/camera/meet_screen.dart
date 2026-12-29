@@ -85,7 +85,7 @@ class MeetScreen extends StatefulWidget {
   State<MeetScreen> createState() => _MeetScreenState();
 }
 
-class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateMixin {
+class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   static const _maxAutoTurns = 12;
 
   final _voice = Voice();
@@ -127,6 +127,8 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _voice.onInterrupted = _pauseForInterruption;
     _chats = [
       for (var i = 0; i < _count; i++)
         PersonaChat(
@@ -209,9 +211,35 @@ Treat this like a lively, hilarious group of friends / friendly rivals bantering
 ''';
   }
 
+  void _pauseForInterruption() {
+    if (_disposed || !mounted) return;
+    _waitingForSpeech = false;
+    unawaited(_sfx.stop());
+    if (_autoPlay) {
+      setState(() => _autoPlay = false);
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Pause Group Chat and silence speech when a phone call or another app
+    // takes over the screen (ignoring transient `inactive` volume overlays).
+    if (state == AppLifecycleState.paused || state == AppLifecycleState.detached) {
+      _waitingForSpeech = false;
+      unawaited(_voice.stop());
+      unawaited(_sfx.stop());
+      unawaited(_speech.stop());
+      if (mounted && _autoPlay) {
+        setState(() => _autoPlay = false);
+      }
+    }
+  }
+
   @override
   void dispose() {
     _disposed = true;
+    WidgetsBinding.instance.removeObserver(this);
+    _voice.onInterrupted = null;
     _voice.speaking.removeListener(_onSpeakingChanged);
     _ticker.dispose();
     _stageTick.dispose();

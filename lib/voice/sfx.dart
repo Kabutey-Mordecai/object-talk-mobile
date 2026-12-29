@@ -160,6 +160,13 @@ class SfxPlayer {
     }
   }
 
+  Future<void> stop() async {
+    if (_disposed) return;
+    try {
+      await _player.stop();
+    } catch (_) {}
+  }
+
   Future<void> dispose() async {
     _disposed = true;
     await _player.dispose();
