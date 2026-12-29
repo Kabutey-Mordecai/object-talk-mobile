@@ -8,6 +8,51 @@ import 'dart:ui' show Rect;
 
 enum ObjectCategory { mineral, plant, animal, artifact, food, other }
 
+/// Language & cultural speaking style for scanned objects.
+enum SpeakStyle {
+  ghanaPidgin('Ghanaian Pidgin'),
+  nigeriaPidgin('Nigerian Pidgin'),
+  english('English');
+
+  const SpeakStyle(this.label);
+  final String label;
+
+  static SpeakStyle fromName(String? raw) => values.firstWhere(
+        (s) => s.name == raw,
+        orElse: () => SpeakStyle.english,
+      );
+
+  /// Guidance injected into both casting and chat prompts.
+  String get promptGuidance => switch (this) {
+        SpeakStyle.ghanaPidgin => '''
+LANGUAGE & TALKING STYLE — AUTHENTIC GHANAIAN PIDGIN:
+- Speak in natural, everyday Ghanaian Pidgin English (Accra / campus / real
+  Ghanaian street vibe — authentic and effortless, never forced or cartoonish).
+- Use real Ghanaian rhythm, dramatic storytelling, warm roasting, and natural
+  expressions where they fit: "Chale", "Ei!", "Herh!", "Masa", "dey",
+  "no be small", "make you no...", "wey", "abi", "aswear", "you dey stress me o",
+  "e be so", "boss", "charley".
+- Keep it lively, witty, expressive, and full of Ghanaian humour — react with
+  dramatic flair ("Ei, chale you serious?") and playful teasing!
+- Voice direction MUST specify a Ghanaian English / Pidgin accent and cadence
+  matching the object's age (e.g. "older gravelly Ghanaian uncle accent,
+  unhurried, dry humour" or "young energetic Accra cadence, cheeky, expressive").
+''',
+        SpeakStyle.nigeriaPidgin => '''
+LANGUAGE & TALKING STYLE — AUTHENTIC NIGERIAN PIDGIN:
+- Speak in natural, lively Nigerian Pidgin English (Lagos / everyday Nigerian
+  vibe — effortless, funny, and full of personality).
+- Use real Nigerian rhythm and expressions naturally: "Omo", "Abeg", "Wetin dey
+  happen", "No wahala", "How far", "Na wa o", "E choke", "you dey whine me",
+  "shey", "abi", "sharp".
+- Keep it expressive, dramatic, witty, and playful!
+- Voice direction MUST specify a Nigerian English / Pidgin accent and cadence
+  matching the object's age.
+''',
+        SpeakStyle.english => '',
+      };
+}
+
 ObjectCategory categoryFrom(String? raw) => switch (raw?.toLowerCase()) {
       'mineral' => ObjectCategory.mineral,
       'plant' => ObjectCategory.plant,
@@ -78,6 +123,7 @@ class Persona {
     required this.facts,
     required this.observations,
     required this.greeting,
+    this.speakStyle = SpeakStyle.english,
     this.box,
   });
 
@@ -106,6 +152,9 @@ class Persona {
   final List<String> observations;
   final String greeting;
 
+  /// Language / cultural speaking style (e.g. Ghanaian Pidgin, English).
+  final SpeakStyle speakStyle;
+
   /// Where the object sits in the photo, normalised 0..1 (null if unknown).
   final Rect? box;
 
@@ -114,6 +163,7 @@ class Persona {
     String? voiceDirection,
     String? ageEstimate,
     String? personality,
+    SpeakStyle? speakStyle,
   }) =>
       Persona(
         identifiedAs: identifiedAs,
@@ -129,6 +179,7 @@ class Persona {
         facts: facts,
         observations: observations,
         greeting: greeting,
+        speakStyle: speakStyle ?? this.speakStyle,
         box: box,
       );
 
@@ -146,6 +197,7 @@ class Persona {
         'facts': facts,
         'observations': observations,
         'greeting': greeting,
+        'speakStyle': speakStyle.name,
         if (box != null) 'box': [box!.top, box!.left, box!.bottom, box!.right],
       };
 
@@ -174,6 +226,7 @@ class Persona {
       facts: _strings(j['facts']),
       observations: _strings(j['observations']),
       greeting: (j['greeting'] as String?) ?? '',
+      speakStyle: SpeakStyle.fromName(j['speakStyle'] as String?),
       box: rect,
     );
   }
@@ -203,7 +256,7 @@ ${bullets(facts)}
 WHAT YOU CAN FEEL ABOUT YOURSELF RIGHT NOW (from the photo):
 ${bullets(observations)}
 
-STAY DEEP IN YOUR CHARACTER'S AGE, MOOD & BEHAVIOR:
+${speakStyle.promptGuidance}STAY DEEP IN YOUR CHARACTER'S AGE, MOOD & BEHAVIOR:
 - Your age ($ageEstimate), physical condition, personality, and speech habits
   must shape HOW you think, react, and phrase EVERY single sentence — not just
   what facts you mention.
@@ -364,8 +417,13 @@ Rect? _box(Object? v) {
   return r.width > 0.02 && r.height > 0.02 ? r : null;
 }
 
+/// Build the identification prompt tailored to [style] (e.g. Ghanaian Pidgin).
+String identificationPromptFor(SpeakStyle style) => style == SpeakStyle.english
+    ? identificationPrompt
+    : '$identificationPrompt\n${style.promptGuidance}\nIMPORTANT: Write "greeting", "speech_habits", and "voice_direction" in this style so the character immediately greets the user in ${style.label}!';
+
 /// Parse Gemini's identification JSON into a [Persona].
-Persona parsePersona(String modelOutput) {
+Persona parsePersona(String modelOutput, {SpeakStyle speakStyle = SpeakStyle.english}) {
   final Object? decoded;
   try {
     decoded = jsonDecode(extractJson(modelOutput));
@@ -398,6 +456,7 @@ Persona parsePersona(String modelOutput) {
     facts: _strings(decoded['interesting_facts']),
     observations: _strings(decoded['observations']),
     greeting: _str(decoded['greeting']) ?? "I'm $characterName. Yes, the ${name.toLowerCase()}. Go on, ask me something.",
+    speakStyle: speakStyle,
     box: _box(decoded['box_2d']),
   );
 }

@@ -377,4 +377,17 @@ void main() {
       expect(bytes.sublist(0, 4), [0x89, 0x50, 0x4E, 0x47]);
     });
   });
+
+  test('SpeakStyle Ghanaian Pidgin injects authentic guidance and round-trips JSON', () {
+    final prompt = identificationPromptFor(SpeakStyle.ghanaPidgin);
+    expect(prompt, contains('GHANAIAN PIDGIN'));
+    expect(prompt, contains('Chale'));
+
+    final p = parsePersona(_caseJson, speakStyle: SpeakStyle.ghanaPidgin);
+    expect(p.speakStyle, SpeakStyle.ghanaPidgin);
+    expect(p.systemPrompt, contains('GHANAIAN PIDGIN'));
+
+    final roundTrip = Persona.fromJson(p.toJson());
+    expect(roundTrip.speakStyle, SpeakStyle.ghanaPidgin);
+  });
 }

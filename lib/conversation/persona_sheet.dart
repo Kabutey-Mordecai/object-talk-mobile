@@ -19,17 +19,18 @@ class PersonaSheet extends StatefulWidget {
 
 class _PersonaSheetState extends State<PersonaSheet> {
   late String _voiceName = widget.conversation.persona.voiceName;
+  late SpeakStyle _speakStyle = widget.conversation.persona.speakStyle;
   late final _age = TextEditingController(text: widget.conversation.persona.ageEstimate);
   late final _personality = TextEditingController(text: widget.conversation.persona.personality);
   late final _direction = TextEditingController(text: widget.conversation.persona.voiceDirection);
 
   static const _quickTones = [
+    'warm Ghanaian accent, expressive Accra cadence, playful',
+    'older gravelly Ghanaian uncle accent, unhurried, dry humour',
+    'lively Nigerian accent, dramatic, witty',
     'youthful, upbeat, playful',
-    'warm, relaxed, conversational',
     'elderly, dry, unhurried, wise',
     'gravelly, grumpy, sarcastic',
-    'crisp British, quick, witty',
-    'dramatic, theatrical, proud',
   ];
 
   @override
@@ -47,6 +48,7 @@ class _PersonaSheetState extends State<PersonaSheet> {
     final direction = _direction.text.trim();
     return p.copyWith(
       voiceName: _voiceName,
+      speakStyle: _speakStyle,
       ageEstimate: age.isEmpty ? p.ageEstimate : age,
       personality: personality.isEmpty ? p.personality : personality,
       voiceDirection: direction.isEmpty ? p.voiceDirection : direction,
@@ -94,6 +96,32 @@ class _PersonaSheetState extends State<PersonaSheet> {
                 style: TextStyle(fontSize: 14, color: widget.accent),
               ),
               const SizedBox(height: 18),
+              const Text('Language & Style', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Palette.muted)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final style in SpeakStyle.values)
+                    ChoiceChip(
+                      selected: _speakStyle == style,
+                      showCheckmark: false,
+                      label: Text(
+                        style.label,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: _speakStyle == style ? Palette.ink : Palette.bone,
+                          fontWeight: _speakStyle == style ? FontWeight.w600 : FontWeight.normal,
+                        ),
+                      ),
+                      selectedColor: widget.accent,
+                      backgroundColor: Palette.inkRaised,
+                      side: BorderSide(color: _speakStyle == style ? widget.accent : Palette.inkLine),
+                      onSelected: (_) => setState(() => _speakStyle = style),
+                    ),
+                ],
+              ),
+              const SizedBox(height: 16),
               const Text('Age / Era', style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: Palette.muted)),
               const SizedBox(height: 6),
               TextField(

@@ -48,6 +48,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   final _store = ObjectStore();
   List<SavedObject> _saved = const [];
   String? _activeSavedId;
+  SpeakStyle _speakStyle = SpeakStyle.ghanaPidgin;
   _Phase _phase = _Phase.ready;
   bool _cameraReady = false;
   String? _error;
@@ -154,7 +155,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     });
 
     try {
-      final persona = await identifyObject(small, mimeType: 'image/png');
+      final persona = await identifyObject(small, mimeType: 'image/png', speakStyle: _speakStyle);
       _voice.persona = persona;
       final savedId = ObjectStore.newId();
       final chat = PersonaChat(persona, photo: chatPhoto, mimeType: 'image/png');
@@ -369,6 +370,8 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
           if (_phase == _Phase.ready)
             ReadyHome(
               saved: _saved,
+              speakStyle: _speakStyle,
+              onStyleChanged: (s) => setState(() => _speakStyle = s),
               onStart: _openCamera,
               onOpenSaved: _openSaved,
               onDeleteSaved: _deleteSaved,

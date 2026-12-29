@@ -88,7 +88,11 @@ const _replyStall = Duration(seconds: 25);
 
 /// Identify the object in [image] and cast its character.
 /// Throws [NotIdentifiedException] or [PersonaFormatException].
-Future<Persona> identifyObject(Uint8List image, {required String mimeType}) async {
+Future<Persona> identifyObject(
+  Uint8List image, {
+  required String mimeType,
+  SpeakStyle speakStyle = SpeakStyle.english,
+}) async {
   Future<Persona> run(FirebaseAI ai, String modelName) async {
     final model = ai.generativeModel(
       model: modelName,
@@ -102,14 +106,14 @@ Future<Persona> identifyObject(Uint8List image, {required String mimeType}) asyn
     );
     final clock = Stopwatch()..start();
     final response = await model.generateContent([
-      Content.multi([TextPart(identificationPrompt), InlineDataPart(mimeType, image)]),
+      Content.multi([TextPart(identificationPromptFor(speakStyle)), InlineDataPart(mimeType, image)]),
     ]);
     debugPrint('timing identify ($modelName): ${clock.elapsedMilliseconds} ms');
     final text = response.text;
     if (text == null || text.isEmpty) {
       throw const PersonaFormatException('empty identification response');
     }
-    return parsePersona(text);
+    return parsePersona(text, speakStyle: speakStyle);
   }
 
   if (_activeChatBackend() case (final ai, final modelName)) return run(ai, modelName);
@@ -226,10 +230,12 @@ class PersonaChat {
     return turns;
   }
 
-  /// Rebuild the chat session with updated persona details (e.g. age or
-  /// personality) while keeping the conversation history intact.
+  /// Rebuild the chat session with updated persona details (e.g. age,
+  /// personality, or speaking language/style) while keeping history intact.
   void updatePersona(Persona updated) {
-    final promptChanged = updated.ageEstimate != _persona.ageEstimate || updated.personality != _persona.personality;
+    final promptChanged = updated.ageEstimate != _persona.ageEstimate ||
+        updated.personality != _persona.personality ||
+        updated.speakStyle != _persona.speakStyle;
     _persona = updated;
     if (!promptChanged) return;
     _session = _createSession(

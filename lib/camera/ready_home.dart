@@ -2,6 +2,7 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../ai/persona.dart';
 import '../storage/object_store.dart';
 import '../ui/orb.dart';
 import '../ui/splash.dart';
@@ -15,6 +16,8 @@ class ReadyHome extends StatelessWidget {
   const ReadyHome({
     super.key,
     required this.saved,
+    required this.speakStyle,
+    required this.onStyleChanged,
     required this.onStart,
     required this.onOpenSaved,
     required this.onDeleteSaved,
@@ -22,6 +25,8 @@ class ReadyHome extends StatelessWidget {
   });
 
   final List<SavedObject> saved;
+  final SpeakStyle speakStyle;
+  final void Function(SpeakStyle) onStyleChanged;
   final VoidCallback onStart;
   final void Function(SavedObject) onOpenSaved;
   final void Function(SavedObject) onDeleteSaved;
@@ -123,8 +128,39 @@ class ReadyHome extends StatelessWidget {
                   'Open the camera, point at any everyday object, and tap the shutter to hear it speak.',
                   style: TextStyle(fontSize: 16, height: 1.45, color: Palette.muted),
                 ),
-                const SizedBox(height: 28),
+                const SizedBox(height: 20),
               ],
+              // 1-tap Language / Speaking Style selector
+              SingleChildScrollView(
+                scrollDirection: Axis.horizontal,
+                child: Row(
+                  children: [
+                    for (final style in SpeakStyle.values) ...[
+                      ChoiceChip(
+                        selected: speakStyle == style,
+                        showCheckmark: false,
+                        label: Text(
+                          style.label,
+                          style: TextStyle(
+                            fontSize: 13,
+                            fontWeight: speakStyle == style ? FontWeight.w600 : FontWeight.normal,
+                            color: speakStyle == style ? Palette.ink : Palette.bone,
+                          ),
+                        ),
+                        selectedColor: splashOrbColor,
+                        backgroundColor: Palette.inkRaised,
+                        side: BorderSide(color: speakStyle == style ? splashOrbColor : Palette.inkLine),
+                        onSelected: (_) {
+                          HapticFeedback.selectionClick();
+                          onStyleChanged(style);
+                        },
+                      ),
+                      const SizedBox(width: 8),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
               if (onMeet != null) ...[
                 SizedBox(
                   width: double.infinity,
