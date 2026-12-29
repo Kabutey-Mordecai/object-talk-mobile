@@ -95,7 +95,7 @@ class _ConversationPanelState extends State<ConversationPanel> {
       // Cancel any pending fallback timer while the object is actively talking.
       _autoListenToken++;
     } else if (justFinished) {
-      _scheduleAutoListen(delay: const Duration(milliseconds: 650));
+      _scheduleAutoListen(delay: const Duration(milliseconds: 1100));
     }
   }
 
@@ -139,7 +139,7 @@ class _ConversationPanelState extends State<ConversationPanel> {
   Future<void> _startListening({bool quiet = false}) async {
     // Don't record the object's own voice.
     await _c.speaker.stop();
-    final ok = await _speech.start(_send);
+    final ok = await _speech.start(_send, quiet: quiet);
     if (!ok && mounted) {
       if (quiet) {
         setState(() => _handsFree = false);
@@ -154,7 +154,7 @@ class _ConversationPanelState extends State<ConversationPanel> {
   Future<void> _toggleMic() async {
     HapticFeedback.selectionClick();
     if (_speech.listening.value) {
-      await _speech.stop();
+      await _speech.stop(sendIfCaptured: true);
       return;
     }
     await _startListening();

@@ -396,11 +396,27 @@ class Voice implements Speaker {
   }
 }
 
-/// Tap-to-talk speech recognition. Finishes on its own after a pause.
+/// Patient speech recognition that tolerates natural pauses mid-sentence.
+///
+/// Android's `SpeechRecognizer` often ignores `pauseFor` and finalizes after a
+/// brief ~1.5 s breath. To prevent cutting users off mid-thought, we accumulate
+/// finalized chunks and wait for a 2.2 s quiet window (or an explicit [stop])
+/// before delivering the full utterance to [onFinal].
 class SpeechInput {
+  static const _pauseFor = Duration(seconds: 4);
+  static const _listenFor = Duration(seconds: 60);
+  static const _commitGrace = Duration(milliseconds: 2200);
+
   final _stt = SpeechToText();
   bool _ready = false;
+  bool _active = false;
+  bool _quiet = false;
+  int _sessionId = 0;
   double _peakLevel = double.negativeInfinity;
+  String _accumulated = '';
+  String _currentChunk = '';
+  void Function(String text)? _onFinal;
+  Timer? _commitTimer;
 
   final listening = ValueNotifier(false);
   final transcript = ValueNotifier('');
@@ -408,26 +424,50 @@ class SpeechInput {
   /// Set when a listen ends without usable speech, for the UI to explain.
   final problem = ValueNotifier<String?>(null);
 
+  String _combined() {
+    final a = _accumulated.trim();
+    final c = _currentChunk.trim();
+    if (a.isEmpty) return c;
+    if (c.isEmpty) return a;
+    return '$a $c';
+  }
+
   /// Starts listening; [onFinal] gets the recognised text once speech ends.
   /// Returns false if permission was denied or recognition is unavailable.
-  Future<bool> start(void Function(String text) onFinal) async {
+  Future<bool> start(void Function(String text) onFinal, {bool quiet = false}) async {
     _ready = _ready ||
         await _stt.initialize(
-          onStatus: (s) => listening.value = s == SpeechToText.listeningStatus,
+          onStatus: (s) {
+            if (!_active) return;
+            // Keep UI showing listening during brief Android restart gaps.
+            if (s == SpeechToText.listeningStatus) {
+              listening.value = true;
+            }
+          },
           onError: (e) {
-            // The level tells silence-from-the-mic apart from unclear speech.
             debugPrint('Speech error: ${e.errorMsg} (peak level $_peakLevel)');
+            if (!_active) return;
+            final isTimeout = e.errorMsg == 'error_no_match' || e.errorMsg == 'error_speech_timeout';
+            // If we already captured words before Android timed out, commit them!
+            if (_combined().isNotEmpty) {
+              _commitNow();
+              return;
+            }
+            _active = false;
+            _commitTimer?.cancel();
             listening.value = false;
             transcript.value = '';
-            problem.value = e.errorMsg == 'error_no_match' || e.errorMsg == 'error_speech_timeout'
-                ? 'I didn’t catch that. Tap the mic and speak a little closer.'
-                : 'Voice input stopped. Try again, or type your question.';
+            // Don't nag with a snackbar if hands-free auto-listen timed out silently.
+            if (!_quiet || !isTimeout) {
+              problem.value = isTimeout
+                  ? 'I didn’t catch that. Tap the mic and speak a little closer.'
+                  : 'Voice input stopped. Try again, or type your question.';
+            }
           },
         );
     if (!_ready) return false;
 
-    // Ensure any previous Android SpeechRecognizer session is fully stopped
-    // before starting a new turn, otherwise listen() silently no-ops.
+    _commitTimer?.cancel();
     if (_stt.isListening) {
       await _stt.stop();
       await Future<void>.delayed(const Duration(milliseconds: 120));
@@ -441,19 +481,45 @@ class SpeechInput {
       debugPrint('Could not release audio session before listening: $e');
     }
 
+    _sessionId++;
+    _active = true;
+    _quiet = quiet;
+    _onFinal = onFinal;
+    _accumulated = '';
+    _currentChunk = '';
     transcript.value = '';
     problem.value = null;
     _peakLevel = double.negativeInfinity;
-    var delivered = false;
+    listening.value = true;
+    await _beginChunk(_sessionId);
+    return true;
+  }
+
+  Future<void> _beginChunk(int sid) async {
+    if (!_active || sid != _sessionId) return;
+    _currentChunk = '';
     await _stt.listen(
       onResult: (r) {
-        transcript.value = r.recognizedWords;
-        if (r.finalResult && !delivered) {
-          delivered = true;
-          listening.value = false;
-          final text = r.recognizedWords.trim();
-          transcript.value = '';
-          if (text.isNotEmpty) onFinal(text);
+        if (!_active || sid != _sessionId) return;
+        _commitTimer?.cancel();
+        _currentChunk = r.recognizedWords;
+        transcript.value = _combined();
+        if (r.finalResult) {
+          _accumulated = _combined();
+          _currentChunk = '';
+          transcript.value = _accumulated;
+          if (_accumulated.isEmpty) return;
+          // Give the speaker a natural 2.2 s grace window to continue their
+          // thought before committing; seamlessly restart Android STT so any
+          // follow-up words attach to the same turn.
+          _commitTimer = Timer(_commitGrace, () {
+            if (_active && sid == _sessionId) _commitNow();
+          });
+          unawaited(Future<void>.delayed(const Duration(milliseconds: 150), () {
+            if (_active && sid == _sessionId && !_stt.isListening) {
+              return _beginChunk(sid);
+            }
+          }));
         }
       },
       onSoundLevelChange: (level) => _peakLevel = math.max(_peakLevel, level),
@@ -461,18 +527,41 @@ class SpeechInput {
         // Free-form questions, not yes/no (the plugin default is confirmation).
         listenMode: ListenMode.dictation,
         partialResults: true,
-        cancelOnError: true,
-        pauseFor: const Duration(milliseconds: 1400),
-        listenFor: const Duration(seconds: 45),
+        cancelOnError: false,
+        pauseFor: _pauseFor,
+        listenFor: _listenFor,
       ),
     );
-    listening.value = true;
-    return true;
   }
 
-  Future<void> stop() async {
-    await _stt.stop();
+  void _commitNow() {
+    _commitTimer?.cancel();
+    _active = false;
     listening.value = false;
+    final text = _combined();
+    final cb = _onFinal;
+    _accumulated = '';
+    _currentChunk = '';
+    _onFinal = null;
+    transcript.value = '';
+    unawaited(_stt.stop());
+    if (text.isNotEmpty) cb?.call(text);
+  }
+
+  /// Stops listening immediately; if speech was captured, delivers it cleanly.
+  Future<void> stop({bool sendIfCaptured = false}) async {
+    _commitTimer?.cancel();
+    final text = sendIfCaptured ? _combined() : '';
+    final cb = _onFinal;
+    _active = false;
+    _sessionId++;
+    _accumulated = '';
+    _currentChunk = '';
+    _onFinal = null;
+    transcript.value = '';
+    listening.value = false;
+    await _stt.stop();
+    if (sendIfCaptured && text.isNotEmpty) cb?.call(text);
   }
 
   Future<void> dispose() async {

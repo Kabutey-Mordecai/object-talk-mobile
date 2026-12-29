@@ -224,7 +224,7 @@ Treat this like two lively, opinionated friends (or friendly rivals) bantering i
   Future<void> _toggleMic() async {
     HapticFeedback.selectionClick();
     if (_speech.listening.value) {
-      await _speech.stop();
+      await _speech.stop(sendIfCaptured: true);
       return;
     }
     await _voice.stop();
