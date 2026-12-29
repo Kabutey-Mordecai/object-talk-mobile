@@ -176,9 +176,9 @@ Speak directly to ${other.characterName} in 2 to 4 lively, expressive spoken sen
           _voice.persona = speaker.persona;
           _waitingForSpeech = true;
           _voice.enqueue(spoken);
-          // Safety fallback in case TTS fails to start speaking: continue if autoplay.
-          Future<void>.delayed(const Duration(seconds: 4), () {
-            if (!_disposed && mounted && _waitingForSpeech && !_voice.speaking.value && _autoPlay && !_generating) {
+          // Safety fallback only if Voice completely finishes without speaking.
+          Future<void>.delayed(const Duration(seconds: 9), () {
+            if (!_disposed && mounted && _waitingForSpeech && !_voice.isBusy && _autoPlay && !_generating) {
               _waitingForSpeech = false;
               unawaited(_runNextTurn());
             }

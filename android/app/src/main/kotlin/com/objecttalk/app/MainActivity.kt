@@ -68,7 +68,8 @@ class MainActivity : FlutterActivity() {
                         val text = call.argument<String>("text").orEmpty()
                         val pitch = (call.argument<Double>("pitch") ?: 1.0).toFloat()
                         val rate = (call.argument<Double>("rate") ?: 1.0).toFloat()
-                        speakNative(text, pitch, rate, result)
+                        val voiceKey = call.argument<String>("voiceKey").orEmpty()
+                        speakNative(text, pitch, rate, voiceKey, result)
                     }
                     "stop" -> {
                         stopNativeTts()
@@ -131,13 +132,25 @@ class MainActivity : FlutterActivity() {
         }
     }
 
-    private fun speakNative(text: String, pitch: Float, rate: Float, result: MethodChannel.Result) {
+    private fun speakNative(text: String, pitch: Float, rate: Float, voiceKey: String, result: MethodChannel.Result) {
         if (text.isBlank()) return result.success(true)
         stopNativeTts()
         ensureTts { ready ->
             if (!ready || tts == null) {
                 result.success(false)
                 return@ensureTts
+            }
+            // Pin a consistent installed English voice per character voiceKey so
+            // each object keeps its own distinct voice across every turn.
+            if (voiceKey.isNotEmpty()) {
+                val enVoices = tts?.voices
+                    ?.filter { it.locale.language == "en" && !it.isNetworkConnectionRequired }
+                    ?.sortedBy { it.name }
+                    .orEmpty()
+                if (enVoices.isNotEmpty()) {
+                    val idx = (voiceKey.hashCode() and 0x7fffffff) % enVoices.size
+                    tts?.voice = enVoices[idx]
+                }
             }
             val id = UUID.randomUUID().toString()
             pendingUtteranceId = id

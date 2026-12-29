@@ -57,7 +57,7 @@ class _QueuedSpeech {
         pitch = 1.0,
         rate = 1.0;
 
-  _QueuedSpeech.fallback(this.fallbackText, {required this.pitch, required this.rate})
+  _QueuedSpeech.fallback(this.fallbackText, {required this.pitch, required this.rate, required this.voiceKey})
       : wav = null,
         envelope = const [];
 
@@ -66,6 +66,7 @@ class _QueuedSpeech {
   final String? fallbackText;
   final double pitch;
   final double rate;
+  final String voiceKey;
 }
 
 const _nativeTtsChannel = MethodChannel('object_talk/tts');
@@ -178,6 +179,9 @@ class Voice implements Speaker {
     ));
   }
 
+  /// Whether Voice is currently synthesizing, queued, or actively speaking.
+  bool get isBusy => _draining || _queue.isNotEmpty || speaking.value;
+
   /// Who is speaking; set once per conversation.
   set persona(Persona persona) => _persona = persona;
 
@@ -207,7 +211,7 @@ class Voice implements Speaker {
         debugPrint('Gemini TTS failed, falling back to device TTS: $e');
         if (plain.isEmpty) return null;
         final params = _nativeVoiceParams(persona);
-        return _QueuedSpeech.fallback(plain, pitch: params.pitch, rate: params.rate);
+        return _QueuedSpeech.fallback(plain, pitch: params.pitch, rate: params.rate, voiceKey: persona.voiceName);
       },
     ));
     if (!_draining) _drain(_generation);
@@ -244,6 +248,7 @@ class Voice implements Speaker {
               'text': item.fallbackText,
               'pitch': item.pitch,
               'rate': item.rate,
+              'voiceKey': item.voiceKey,
             });
           } on MissingPluginException {
             debugPrint('Native TTS fallback unavailable on this platform');
