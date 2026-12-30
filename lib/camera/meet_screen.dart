@@ -104,6 +104,7 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
   final _rng = math.Random();
   late final String _meetingId = widget.initialMeeting?.id ?? MeetingStore.newId();
   String? _savedVideoPath;
+  int _savedVideoClipCount = 0;
   Future<void> _saveQueue = Future<void>.value();
   bool _sfxMuted = false;
   bool _showReactions = false;
@@ -170,9 +171,11 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
       if (_recordedClips.length > 24) _recordedClips.removeAt(0);
       // New audio arrived, so any previously exported MP4 is now outdated.
       _savedVideoPath = null;
+      _savedVideoClipCount = 0;
       _persistMeeting(includeClips: true);
     };
     _savedVideoPath = widget.initialMeeting?.videoPath;
+    _savedVideoClipCount = widget.initialMeeting?.videoClipCount ?? 0;
     if (widget.initialMeeting != null) {
       for (final t in widget.initialMeeting!.turns) {
         _turns.add(_GroupTurn(speakerIndex: t.speakerIndex, text: t.text));
@@ -583,6 +586,7 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
       updatedAt: DateTime.now(),
       videoPath: _savedVideoPath,
       clipCount: _recordedClips.length,
+      videoClipCount: _savedVideoClipCount,
     );
     _saveQueue = _saveQueue.then((_) async {
       try {
@@ -824,6 +828,7 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
         mvpIndex: _mvpIndex,
       );
       _savedVideoPath = exported.path;
+      _savedVideoClipCount = _recordedClips.length;
       _persistMeeting();
     } catch (e) {
       debugPrint('Share video clip failed: $e');

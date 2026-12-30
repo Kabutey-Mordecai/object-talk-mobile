@@ -36,6 +36,7 @@ class SavedMeeting {
     required this.updatedAt,
     this.videoPath,
     this.clipCount = 0,
+    this.videoClipCount = 0,
   });
 
   final String id;
@@ -48,8 +49,12 @@ class SavedMeeting {
   final DateTime updatedAt;
   final String? videoPath;
   final int clipCount;
+  final int videoClipCount;
 
   bool get hasVideo => videoPath != null && videoPath!.isNotEmpty && File(videoPath!).existsSync();
+
+  /// True only when an exported MP4 exists AND includes every recorded audio clip.
+  bool get videoUpToDate => hasVideo && (clipCount == 0 || videoClipCount >= clipCount);
 
   Map<String, dynamic> toJson() => {
         'id': id,
@@ -62,6 +67,7 @@ class SavedMeeting {
         'updatedAt': updatedAt.toIso8601String(),
         if (videoPath != null) 'videoPath': videoPath,
         if (clipCount > 0) 'clipCount': clipCount,
+        if (videoClipCount > 0) 'videoClipCount': videoClipCount,
       };
 
   factory SavedMeeting.fromJson(Map<String, dynamic> j) => SavedMeeting(
@@ -78,6 +84,7 @@ class SavedMeeting {
         updatedAt: DateTime.tryParse((j['updatedAt'] as String?) ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0),
         videoPath: j['videoPath'] as String?,
         clipCount: (j['clipCount'] as num?)?.toInt() ?? 0,
+        videoClipCount: (j['videoClipCount'] as num?)?.toInt() ?? 0,
       );
 }
 

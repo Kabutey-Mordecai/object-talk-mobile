@@ -376,8 +376,9 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
 
   Future<void> _downloadMeetingVideo(SavedMeeting meeting) async {
     HapticFeedback.mediumImpact();
-    // If an up-to-date MP4 already exists, save to Gallery & share immediately.
-    if (meeting.hasVideo) {
+    // If an up-to-date MP4 already exists (covering every recorded clip),
+    // save to Gallery & share immediately.
+    if (meeting.videoUpToDate) {
       final path = meeting.videoPath!;
       final saved = await saveVideoToGallery(path);
       if (mounted) {
@@ -452,6 +453,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
         updatedAt: meeting.updatedAt,
         videoPath: exported.path,
         clipCount: clips.length,
+        videoClipCount: clips.length,
       ));
       unawaited(_refreshSaved());
     } catch (e) {

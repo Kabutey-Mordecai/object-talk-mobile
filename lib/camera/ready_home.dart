@@ -561,10 +561,10 @@ class _ReadyHomeState extends State<ReadyHome> {
                             ),
                             onPressed: () => widget.onDownloadMeetingVideo!(m),
                             icon: Icon(
-                              m.hasVideo ? Icons.download_rounded : Icons.movie_creation_rounded,
+                              m.videoUpToDate ? Icons.download_rounded : Icons.movie_creation_rounded,
                               size: 18,
                             ),
-                            label: Text(m.hasVideo ? 'Save MP4' : 'Export MP4'),
+                            label: Text(m.videoUpToDate ? 'Save MP4' : 'Export MP4'),
                           ),
                         ),
                       ],
