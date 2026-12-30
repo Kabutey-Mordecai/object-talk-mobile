@@ -24,6 +24,7 @@ class ConversationPanel extends StatefulWidget {
     this.activeEngine,
     this.voiceProblem,
     this.avatar,
+    this.onExportVideo,
   });
 
   final Conversation conversation;
@@ -37,6 +38,9 @@ class ConversationPanel extends StatefulWidget {
 
   /// The object's own cutout, shown beside its messages.
   final Cutout? avatar;
+
+  /// Optional callback to export the solo chat's spoken clips as a 9:16 MP4.
+  final VoidCallback? onExportVideo;
 
   @override
   State<ConversationPanel> createState() => _ConversationPanelState();
@@ -223,6 +227,7 @@ class _ConversationPanelState extends State<ConversationPanel> {
                           avatar: widget.avatar,
                           handsFree: _handsFree,
                           onToggleHandsFree: _toggleHandsFree,
+                          onExportVideo: widget.onExportVideo,
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -322,6 +327,7 @@ class _Header extends StatelessWidget {
     required this.handsFree,
     required this.onToggleHandsFree,
     this.activeEngine,
+    this.onExportVideo,
   });
   final Conversation conversation;
   final ValueNotifier<bool> speaking;
@@ -330,6 +336,7 @@ class _Header extends StatelessWidget {
   final Cutout? avatar;
   final bool handsFree;
   final VoidCallback onToggleHandsFree;
+  final VoidCallback? onExportVideo;
 
   @override
   Widget build(BuildContext context) {
@@ -406,13 +413,13 @@ class _Header extends StatelessWidget {
         const SizedBox(width: 6),
         Semantics(
           button: true,
-          label: 'Share quote card',
+          label: 'Share video or quote card',
           child: Material(
             color: Palette.inkRaised,
             shape: const CircleBorder(),
             child: InkWell(
               customBorder: const CircleBorder(),
-              onTap: () => _shareLatestQuote(context),
+              onTap: () => _openShareSheet(context),
               child: const SizedBox.square(
                 dimension: 38,
                 child: Icon(Icons.ios_share_rounded, size: 18, color: Palette.bone),
@@ -439,6 +446,68 @@ class _Header extends StatelessWidget {
         ),
       ],
     );
+  }
+
+  Future<void> _openShareSheet(BuildContext context) async {
+    if (onExportVideo == null) {
+      await _shareLatestQuote(context);
+      return;
+    }
+    HapticFeedback.selectionClick();
+    final choice = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Share ${conversation.persona.characterName}',
+                style: const TextStyle(fontFamily: voiceFont, fontSize: 24, color: Palette.bone),
+              ),
+              const SizedBox(height: 12),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: const BorderSide(color: Palette.inkLine),
+                ),
+                tileColor: Palette.inkRaised,
+                leading: const Icon(Icons.movie_creation_rounded, color: Palette.bone),
+                title: const Text('Talking Video (MP4)', style: TextStyle(color: Palette.bone, fontWeight: FontWeight.w600)),
+                subtitle: const Text(
+                  'Vertical 9:16 HD video with voice & subtitles saved to Gallery',
+                  style: TextStyle(color: Palette.muted, fontSize: 12),
+                ),
+                onTap: () => Navigator.pop(sheetCtx, 'video'),
+              ),
+              const SizedBox(height: 10),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: const BorderSide(color: Palette.inkLine),
+                ),
+                tileColor: Palette.inkRaised,
+                leading: const Icon(Icons.image_rounded, color: Palette.bone),
+                title: const Text('Quote Card (PNG)', style: TextStyle(color: Palette.bone, fontWeight: FontWeight.w600)),
+                subtitle: const Text(
+                  'Share the latest quote as an image card',
+                  style: TextStyle(color: Palette.muted, fontSize: 12),
+                ),
+                onTap: () => Navigator.pop(sheetCtx, 'quote'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (!context.mounted || choice == null) return;
+    if (choice == 'video') {
+      onExportVideo!();
+    } else if (choice == 'quote') {
+      await _shareLatestQuote(context);
+    }
   }
 
   Future<void> _shareLatestQuote(BuildContext context) async {

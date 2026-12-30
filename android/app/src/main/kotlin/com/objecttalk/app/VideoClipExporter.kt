@@ -453,8 +453,9 @@ object VideoClipExporter {
 
         canvas.drawColor(bg)
 
-        val activeIdx = activeSegment.speakerIndex.coerceIn(0, max(0, participants.size - 1))
-        val activeAccent = participants.getOrNull(activeIdx)?.accentColor ?: bone
+        val isHostCard = activeSegment.speakerIndex < 0
+        val activeIdx = if (isHostCard) -1 else activeSegment.speakerIndex.coerceIn(0, max(0, participants.size - 1))
+        val activeAccent = if (isHostCard) gold else (participants.getOrNull(activeIdx)?.accentColor ?: bone)
 
         // Compute live loudness level 0..1 from 30ms envelope
         val localMs = (timeMs - activeSegment.startMs).coerceAtLeast(0)
@@ -660,6 +661,36 @@ object VideoClipExporter {
             canvas.drawRoundRect(rect, 28f, 28f, borderPaint)
         }
 
+        // Bold viral Host / Plot Twist spotlight overlay when speakerIndex == -1
+        if (isHostCard) {
+            val dimPaint = Paint().apply { color = Color.argb(140, 20, 17, 15) }
+            canvas.drawRect(0f, 110f, LOGICAL_W, 790f, dimPaint)
+            val bannerRect = RectF(44f, 345f, LOGICAL_W - 44f, 555f)
+            canvas.drawRoundRect(bannerRect, 28f, 28f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cardBg })
+            canvas.drawRoundRect(
+                bannerRect,
+                28f,
+                28f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    color = gold
+                    style = Paint.Style.STROKE
+                    strokeWidth = 4f
+                },
+            )
+            val tagPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = gold
+                textSize = 24f
+                textAlign = Paint.Align.CENTER
+                typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+                letterSpacing = 0.08f
+            }
+            canvas.drawText("STAGE MOMENT", LOGICAL_W / 2f, bannerRect.top + 48f, tagPaint)
+            canvas.save()
+            canvas.translate(bannerRect.left + 28f, bannerRect.top + 72f)
+            captionLayout.draw(canvas)
+            canvas.restore()
+        }
+
         // Sleek Live Captions Card at bottom (y: 804..1182)
         val cardRect = RectF(36f, 804f, LOGICAL_W - 36f, 1182f)
         canvas.drawRoundRect(cardRect, 28f, 28f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cardBg })
@@ -674,8 +705,8 @@ object VideoClipExporter {
             },
         )
 
-        val speakerName = participants.getOrNull(activeIdx)?.name ?: "Object"
-        val crownPrefix = if (mvpIndex == activeIdx) "👑 " else ""
+        val speakerName = if (isHostCard) "Host / Plot Twist" else (participants.getOrNull(activeIdx)?.name ?: "Object")
+        val crownPrefix = if (!isHostCard && mvpIndex == activeIdx) "👑 " else ""
         val speakerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = activeAccent
             textSize = 28f

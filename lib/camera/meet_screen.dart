@@ -177,7 +177,23 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
     _savedVideoPath = widget.initialMeeting?.videoPath;
     _savedVideoClipCount = widget.initialMeeting?.videoClipCount ?? 0;
     if (widget.initialMeeting != null) {
-      for (final t in widget.initialMeeting!.turns) {
+      final init = widget.initialMeeting!;
+      if (init.mvpIndex != null && init.mvpIndex! >= 0 && init.mvpIndex! < _count) {
+        _mvpIndex = init.mvpIndex;
+      }
+      if (init.spiceName != null) {
+        _spice = _SpiceLevel.values.firstWhere((s) => s.name == init.spiceName, orElse: () => _spice);
+      }
+      if (init.sharedStyleName != null) {
+        final restoredStyle = SpeakStyle.values.where((s) => s.name == init.sharedStyleName).firstOrNull;
+        if (restoredStyle != null) {
+          _sharedStyle = restoredStyle;
+          for (var i = 0; i < _count; i++) {
+            _personas[i] = _personas[i].copyWith(speakStyle: restoredStyle);
+          }
+        }
+      }
+      for (final t in init.turns) {
         _turns.add(_GroupTurn(speakerIndex: t.speakerIndex, text: t.text));
       }
       unawaited(_restoreSavedClips());
@@ -587,6 +603,9 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
       videoPath: _savedVideoPath,
       clipCount: _recordedClips.length,
       videoClipCount: _savedVideoClipCount,
+      mvpIndex: _mvpIndex,
+      spiceName: _spice.name,
+      sharedStyleName: _sharedStyle?.name,
     );
     _saveQueue = _saveQueue.then((_) async {
       try {
@@ -634,6 +653,25 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
     unawaited(_runNextTurn());
   }
 
+  /// Records a 1.6-second silent Host / Plot Twist title-card segment so
+  /// exported TikTok/Reels MP4 videos show the setup right before the roasts.
+  void _recordHostCardClip(String bannerText) {
+    final clean = bannerText.trim();
+    if (clean.isEmpty) return;
+    const rate = 16000;
+    final silentPcm = Uint8List((rate * 1600 ~/ 1000) * 2);
+    _recordedClips.add(RecordedTurnClip(
+      speakerIndex: -1,
+      text: clean,
+      pcm: silentPcm,
+      sampleRate: rate,
+      envelope: const [0.0],
+    ));
+    if (_recordedClips.length > 24) _recordedClips.removeAt(0);
+    _savedVideoPath = null;
+    _savedVideoClipCount = 0;
+  }
+
   void _crownMvp(int index) {
     HapticFeedback.heavyImpact();
     unawaited(_sfx.play(SfxType.fanfare));
@@ -655,7 +693,8 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
       _turns.add(_GroupTurn(speakerIndex: -1, text: '👑 You crowned $winner as House MVP!'));
       _pendingNudge = 'The human just crowned $winner as the 👑 MVP of the entire house! React immediately!';
     });
-    _persistMeeting();
+    _recordHostCardClip('👑 $winner crowned House MVP!');
+    _persistMeeting(includeClips: true);
     if (!_generating) unawaited(_runNextTurn());
   }
 
@@ -695,7 +734,8 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
         _turns.add(_GroupTurn(speakerIndex: -1, text: twist.banner));
         _pendingNudge = twist.prompt;
       });
-      _persistMeeting();
+      _recordHostCardClip(twist.banner);
+      _persistMeeting(includeClips: true);
       if (!_generating) unawaited(_runNextTurn());
       return;
     }
@@ -890,7 +930,8 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
       _turns.add(_GroupTurn(speakerIndex: -1, text: text));
       _pendingNudge = text;
     });
-    _persistMeeting();
+    _recordHostCardClip('🎙️ Host: "$text"');
+    _persistMeeting(includeClips: true);
     if (!_generating) unawaited(_runNextTurn());
   }
 

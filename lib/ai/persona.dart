@@ -240,6 +240,7 @@ class Persona {
   final Rect? box;
 
   Persona copyWith({
+    String? characterName,
     String? voiceName,
     String? voiceDirection,
     String? ageEstimate,
@@ -250,7 +251,7 @@ class Persona {
         identifiedAs: identifiedAs,
         category: category,
         description: description,
-        characterName: characterName,
+        characterName: characterName ?? this.characterName,
         personality: personality ?? this.personality,
         speechHabits: speechHabits,
         voiceName: voiceName ?? this.voiceName,

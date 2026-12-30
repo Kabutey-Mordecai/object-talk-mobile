@@ -37,6 +37,9 @@ class SavedMeeting {
     this.videoPath,
     this.clipCount = 0,
     this.videoClipCount = 0,
+    this.mvpIndex,
+    this.spiceName,
+    this.sharedStyleName,
   });
 
   final String id;
@@ -50,6 +53,9 @@ class SavedMeeting {
   final String? videoPath;
   final int clipCount;
   final int videoClipCount;
+  final int? mvpIndex;
+  final String? spiceName;
+  final String? sharedStyleName;
 
   bool get hasVideo => videoPath != null && videoPath!.isNotEmpty && File(videoPath!).existsSync();
 
@@ -68,6 +74,9 @@ class SavedMeeting {
         if (videoPath != null) 'videoPath': videoPath,
         if (clipCount > 0) 'clipCount': clipCount,
         if (videoClipCount > 0) 'videoClipCount': videoClipCount,
+        if (mvpIndex != null) 'mvpIndex': mvpIndex,
+        if (spiceName != null) 'spiceName': spiceName,
+        if (sharedStyleName != null) 'sharedStyleName': sharedStyleName,
       };
 
   factory SavedMeeting.fromJson(Map<String, dynamic> j) => SavedMeeting(
@@ -85,6 +94,9 @@ class SavedMeeting {
         videoPath: j['videoPath'] as String?,
         clipCount: (j['clipCount'] as num?)?.toInt() ?? 0,
         videoClipCount: (j['videoClipCount'] as num?)?.toInt() ?? 0,
+        mvpIndex: (j['mvpIndex'] as num?)?.toInt(),
+        spiceName: j['spiceName'] as String?,
+        sharedStyleName: j['sharedStyleName'] as String?,
       );
 }
 

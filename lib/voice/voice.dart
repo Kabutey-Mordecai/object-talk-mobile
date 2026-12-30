@@ -341,22 +341,23 @@ class Voice implements Speaker {
         debugPrint('YarnGPT Pidgin TTS unavailable, falling back: $e');
       }
     }
-    if (cancelled()) return null;
-    try {
-      final speech = await synthesize(text, persona);
-      return cancelled() ? null : _QueuedSpeech.clip(speech, engine: 'Gemini');
-    } catch (e) {
-      if (cancelled()) return null;
-      debugPrint('Gemini TTS failed, trying backup: $e');
-    }
+    // Fast West African Pidgin backup via Khaya AI (~2-3s) before slower Gemini TTS.
     if (style.isPidgin && KhayaTts.isConfigured && plain.isNotEmpty) {
       try {
         final speech = await KhayaTts.synthesize(plain, persona, speakerOverride: khayaSpeaker);
         return cancelled() ? null : _QueuedSpeech.clip(speech, engine: 'Khaya AI');
       } catch (e) {
         if (cancelled()) return null;
-        debugPrint('Khaya Pidgin TTS unavailable, falling back to device TTS: $e');
+        debugPrint('Khaya Pidgin TTS unavailable, falling back to Gemini: $e');
       }
+    }
+    if (cancelled()) return null;
+    try {
+      final speech = await synthesize(text, persona);
+      return cancelled() ? null : _QueuedSpeech.clip(speech, engine: 'Gemini');
+    } catch (e) {
+      if (cancelled()) return null;
+      debugPrint('Gemini TTS failed, trying device HD: $e');
     }
     if (cancelled() || plain.isEmpty) return null;
     final params = _nativeVoiceParams(persona);

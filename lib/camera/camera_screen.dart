@@ -65,11 +65,26 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   /// orb draws in dark ink instead of vanishing into a white scene.
   bool _brightScene = false;
   Conversation? _conversation;
+  final _soloClips = <RecordedTurnClip>[];
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _voice.onClipPlayed = (pcm, sampleRate, envelope) {
+      final conv = _conversation;
+      if (conv == null) return;
+      final latest = conv.messages.where((m) => !m.fromUser && m.text.trim().isNotEmpty).lastOrNull;
+      if (latest == null) return;
+      _soloClips.add(RecordedTurnClip(
+        speakerIndex: 0,
+        text: latest.text,
+        pcm: pcm,
+        sampleRate: sampleRate,
+        envelope: envelope,
+      ));
+      if (_soloClips.length > 16) _soloClips.removeAt(0);
+    };
     unawaited(_refreshSaved(syncCloud: true));
   }
 
@@ -213,6 +228,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
       HapticFeedback.lightImpact();
       setState(() {
         _activeSavedId = savedId;
+        _soloClips.clear();
         _cutout = cutout;
         _conversation = conversation;
         _phase = _Phase.talking;
@@ -307,6 +323,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     }
     setState(() {
       _activeSavedId = item.id;
+      _soloClips.clear();
       _frame = item.frame;
       _cutout = item.cutout;
       _conversation = conversation;
@@ -319,6 +336,52 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     await _store.delete(item.id);
     if (_activeSavedId == item.id) _activeSavedId = null;
     await _refreshSaved();
+  }
+
+  Future<void> _updateSavedPersona(SavedObject item, Persona updated) async {
+    final msgs = item.turns.map((t) => Message(fromUser: t.fromUser, text: t.text)).toList();
+    await _store.updateMeta(item.id, updated, msgs);
+    await _refreshSaved();
+  }
+
+  Future<void> _exportSoloVideo() async {
+    final conv = _conversation;
+    final cutout = _cutout;
+    if (conv == null || cutout == null) return;
+    if (_soloClips.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+        content: Text('Let the object speak a cloud voice line first to export a video!'),
+      ));
+      return;
+    }
+    await _voice.stop();
+    if (!mounted) return;
+    showVideoExportDialog(context);
+    ({String path, bool gallerySaved})? exported;
+    try {
+      exported = await exportGroupVideo(
+        personas: [conv.persona],
+        cutouts: [cutout],
+        clips: List<RecordedTurnClip>.of(_soloClips),
+        vibeLabel: '${conv.persona.identifiedAs} · ${conv.persona.speakStyle.label}',
+      );
+    } catch (e) {
+      debugPrint('Solo video export failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Video export failed: $e')));
+      }
+    } finally {
+      if (mounted) Navigator.of(context, rootNavigator: true).pop();
+    }
+    if (!mounted || exported == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(
+        exported.gallerySaved
+            ? 'Video saved to Gallery → Movies/Object Talk!'
+            : 'Video exported (Gallery copy failed).',
+      ),
+    ));
+    await shareExistingVideo(exported.path, conv.persona.characterName);
   }
 
   Future<void> _openMeetPicker() async {
@@ -529,6 +592,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
               onStart: _openCamera,
               onOpenSaved: _openSaved,
               onDeleteSaved: _deleteSaved,
+              onUpdateSaved: _updateSavedPersona,
               onMeet: _saved.length >= 2 ? _openMeetPicker : null,
               onOpenMeeting: _openSavedMeeting,
               onDownloadMeetingVideo: _downloadMeetingVideo,
@@ -598,6 +662,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
               voiceProblem: _voice.problem,
               topFraction: _hoverBand.$2,
               avatar: cutout,
+              onExportVideo: _exportSoloVideo,
             ),
         ],
       ),

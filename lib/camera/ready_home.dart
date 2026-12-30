@@ -24,6 +24,7 @@ class ReadyHome extends StatefulWidget {
     required this.onStart,
     required this.onOpenSaved,
     required this.onDeleteSaved,
+    this.onUpdateSaved,
     required this.onMeet,
     this.onOpenMeeting,
     this.onDownloadMeetingVideo,
@@ -38,6 +39,7 @@ class ReadyHome extends StatefulWidget {
   final VoidCallback onStart;
   final void Function(SavedObject) onOpenSaved;
   final void Function(SavedObject) onDeleteSaved;
+  final void Function(SavedObject, Persona)? onUpdateSaved;
   final VoidCallback? onMeet;
   final void Function(SavedMeeting)? onOpenMeeting;
   final void Function(SavedMeeting)? onDownloadMeetingVideo;
@@ -312,7 +314,7 @@ class _ReadyHomeState extends State<ReadyHome> {
                       ),
                       const SizedBox(height: 2),
                       const Text(
-                        'Tap to chat · Hold to remove',
+                        'Tap to chat · Hold to edit or remove',
                         style: TextStyle(fontSize: 13, color: Palette.muted),
                       ),
                     ],
@@ -351,7 +353,7 @@ class _ReadyHomeState extends State<ReadyHome> {
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
                     onTap: () => widget.onOpenSaved(item),
-                    onLongPress: () => _confirmDeleteObject(context, item),
+                    onLongPress: () => _openObjectActions(context, item),
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
@@ -586,6 +588,166 @@ class _ReadyHomeState extends State<ReadyHome> {
     if (diff.inHours < 24) return '${diff.inHours}h ago';
     if (diff.inDays < 7) return '${diff.inDays}d ago';
     return '${dt.day}/${dt.month}/${dt.year}';
+  }
+
+  void _openObjectActions(BuildContext context, SavedObject item) {
+    HapticFeedback.mediumImpact();
+    if (widget.onUpdateSaved == null) {
+      _confirmDeleteObject(context, item);
+      return;
+    }
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                item.persona.characterName,
+                style: const TextStyle(fontFamily: voiceFont, fontSize: 26, color: Palette.bone),
+              ),
+              Text(
+                '${item.persona.identifiedAs} · ${item.persona.speakStyle.label}',
+                style: const TextStyle(fontSize: 13, color: Palette.muted),
+              ),
+              const SizedBox(height: 14),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: const BorderSide(color: Palette.inkLine),
+                ),
+                tileColor: Palette.inkRaised,
+                leading: const Icon(Icons.edit_rounded, color: Palette.bone),
+                title: const Text('Rename character', style: TextStyle(color: Palette.bone)),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _renameObject(context, item);
+                },
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: const BorderSide(color: Palette.inkLine),
+                ),
+                tileColor: Palette.inkRaised,
+                leading: const Icon(Icons.translate_rounded, color: Palette.bone),
+                title: Text(
+                  'Language (${item.persona.speakStyle.label})',
+                  style: const TextStyle(color: Palette.bone),
+                ),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _changeObjectLanguage(context, item);
+                },
+              ),
+              const SizedBox(height: 8),
+              ListTile(
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(14),
+                  side: const BorderSide(color: Palette.inkLine),
+                ),
+                tileColor: Palette.inkRaised,
+                leading: const Icon(Icons.delete_outline_rounded, color: Palette.warn),
+                title: const Text('Remove object', style: TextStyle(color: Palette.warn)),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _confirmDeleteObject(context, item);
+                },
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _renameObject(BuildContext context, SavedObject item) {
+    final controller = TextEditingController(text: item.persona.characterName);
+    showDialog<void>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('Rename character', style: TextStyle(fontFamily: voiceFont, fontSize: 22)),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          textCapitalization: TextCapitalization.words,
+          style: const TextStyle(color: Palette.bone),
+          decoration: InputDecoration(
+            filled: true,
+            fillColor: Palette.inkRaised,
+            hintText: 'Character name',
+            hintStyle: const TextStyle(color: Palette.muted),
+            border: OutlineInputBorder(borderRadius: BorderRadius.circular(14)),
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialogCtx), child: const Text('Cancel')),
+          FilledButton(
+            onPressed: () {
+              final next = controller.text.trim();
+              Navigator.pop(dialogCtx);
+              if (next.isNotEmpty && next != item.persona.characterName) {
+                widget.onUpdateSaved?.call(item, item.persona.copyWith(characterName: next));
+              }
+            },
+            child: const Text('Save'),
+          ),
+        ],
+      ),
+    ).then((_) => controller.dispose());
+  }
+
+  void _changeObjectLanguage(BuildContext context, SavedObject item) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '${item.persona.characterName}’s Language',
+                style: const TextStyle(fontFamily: voiceFont, fontSize: 24, color: Palette.bone),
+              ),
+              const SizedBox(height: 12),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 340),
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: SpeakStyle.values.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 6),
+                  itemBuilder: (_, i) {
+                    final style = SpeakStyle.values[i];
+                    final selected = item.persona.speakStyle == style;
+                    return ListTile(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(color: selected ? splashOrbColor : Palette.inkLine),
+                      ),
+                      tileColor: selected ? Palette.surfaceHigh : Palette.inkRaised,
+                      title: Text(style.label, style: const TextStyle(color: Palette.bone)),
+                      trailing: selected ? Icon(Icons.check_circle_rounded, color: splashOrbColor) : null,
+                      onTap: () {
+                        Navigator.pop(sheetCtx);
+                        if (!selected) {
+                          widget.onUpdateSaved?.call(item, item.persona.copyWith(speakStyle: style));
+                        }
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   void _confirmDeleteObject(BuildContext context, SavedObject item) {
