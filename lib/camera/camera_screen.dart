@@ -433,6 +433,23 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     unawaited(_refreshSaved());
   }
 
+  Future<void> _startDailyChallenge(SquadVibe vibe, String prompt) async {
+    if (_saved.length < 2) return;
+    HapticFeedback.mediumImpact();
+    await _voice.stop();
+    if (!mounted) return;
+    final squad = _saved.take(4).toList();
+    final hydrated = await Future.wait(squad.map(_store.hydrate));
+    if (!mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => MeetScreen(participants: hydrated, vibe: vibe, initialTopic: prompt),
+      ),
+    );
+    unawaited(_refreshSaved());
+  }
+
   Future<void> _openSavedMeeting(SavedMeeting meeting) async {
     HapticFeedback.selectionClick();
     await _voice.stop();
@@ -506,29 +523,42 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     }
     final hydrated = await Future.wait(matched.map(_store.hydrate));
     if (!mounted) return;
+    final personas = hydrated.map((p) => p.persona).toList();
+    final picked = await showHighlightPickerSheet(
+      context,
+      clips: clips,
+      personas: personas,
+    );
+    if (!mounted || picked == null || picked.clips.isEmpty) return;
     showVideoExportDialog(context);
     ({String path, bool gallerySaved})? exported;
     try {
       exported = await exportGroupVideo(
-        personas: hydrated.map((p) => p.persona).toList(),
+        personas: personas,
         cutouts: hydrated.map((p) => p.cutout).toList(),
-        clips: clips,
+        clips: picked.clips,
         vibeLabel: meeting.vibeLabel,
+        mvpIndex: meeting.mvpIndex,
       );
-      await _meetingStore.save(SavedMeeting(
-        id: meeting.id,
-        title: meeting.title,
-        vibeName: meeting.vibeName,
-        vibeLabel: meeting.vibeLabel,
-        participantIds: meeting.participantIds,
-        participantNames: meeting.participantNames,
-        turns: meeting.turns,
-        updatedAt: meeting.updatedAt,
-        videoPath: exported.path,
-        clipCount: clips.length,
-        videoClipCount: clips.length,
-      ));
-      unawaited(_refreshSaved());
+      if (picked.isFull) {
+        await _meetingStore.save(SavedMeeting(
+          id: meeting.id,
+          title: meeting.title,
+          vibeName: meeting.vibeName,
+          vibeLabel: meeting.vibeLabel,
+          participantIds: meeting.participantIds,
+          participantNames: meeting.participantNames,
+          turns: meeting.turns,
+          updatedAt: meeting.updatedAt,
+          videoPath: exported.path,
+          clipCount: clips.length,
+          videoClipCount: clips.length,
+          mvpIndex: meeting.mvpIndex,
+          spiceName: meeting.spiceName,
+          sharedStyleName: meeting.sharedStyleName,
+        ));
+        unawaited(_refreshSaved());
+      }
     } catch (e) {
       debugPrint('Export saved meeting video failed: $e');
       if (mounted) {
@@ -622,6 +652,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
               onUpdateSaved: _updateSavedPersona,
               onOpenVoiceStudio: _openVoiceStudio,
               onMeet: _saved.length >= 2 ? _openMeetPicker : null,
+              onStartChallenge: _saved.length >= 2 ? _startDailyChallenge : null,
               onOpenMeeting: _openSavedMeeting,
               onDownloadMeetingVideo: _downloadMeetingVideo,
               onDeleteMeeting: _deleteMeeting,

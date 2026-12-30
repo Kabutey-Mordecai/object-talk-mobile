@@ -27,6 +27,7 @@ class ReadyHome extends StatefulWidget {
     this.onUpdateSaved,
     this.onOpenVoiceStudio,
     required this.onMeet,
+    this.onStartChallenge,
     this.onOpenMeeting,
     this.onDownloadMeetingVideo,
     this.onDeleteMeeting,
@@ -43,6 +44,7 @@ class ReadyHome extends StatefulWidget {
   final void Function(SavedObject, Persona)? onUpdateSaved;
   final void Function(SavedObject)? onOpenVoiceStudio;
   final VoidCallback? onMeet;
+  final void Function(SquadVibe vibe, String prompt)? onStartChallenge;
   final void Function(SavedMeeting)? onOpenMeeting;
   final void Function(SavedMeeting)? onDownloadMeetingVideo;
   final void Function(SavedMeeting)? onDeleteMeeting;
@@ -55,6 +57,90 @@ class ReadyHome extends StatefulWidget {
 class _ReadyHomeState extends State<ReadyHome> {
   /// 0 = Objects, 2 = Meetings (index 1 triggers the live camera directly).
   int _tab = 0;
+
+  static const _dailyChallenges = <({String emoji, String title, String subtitle, SquadVibe vibe, String prompt})>[
+    (
+      emoji: '⚖️',
+      title: 'House Court: Laziest Object',
+      subtitle: 'Put one object on trial for doing zero work in this house!',
+      vibe: SquadVibe.rivals,
+      prompt: 'DAILY CHALLENGE — HOUSE COURT: Put one object in this room on trial for being the laziest object in the house! Bring evidence and roast them!',
+    ),
+    (
+      emoji: '💡',
+      title: 'Dumsor Survival Squad',
+      subtitle: 'Lights just went out! Who is panicking and who is acting fake-brave?',
+      vibe: SquadVibe.besties,
+      prompt: 'DAILY CHALLENGE — DUMSOR! The lights just went out in the house! Who is panicking in the dark and who is blaming who?',
+    ),
+    (
+      emoji: '💸',
+      title: 'Rich Object vs Broke Object',
+      subtitle: 'Flex your price tag and roast the cheapest thing in the room!',
+      vibe: SquadVibe.rivals,
+      prompt: 'DAILY CHALLENGE — RICH VS BROKE: Brag about how expensive or important you are and playfully roast whoever looks the most worn-out or broke in this room!',
+    ),
+    (
+      emoji: '🕵️',
+      title: 'Who Finished the Jollof?',
+      subtitle: 'Someone snuck into the kitchen at 2 AM — expose the culprit!',
+      vibe: SquadVibe.whodunit,
+      prompt: 'DAILY CHALLENGE — JOLLOF MYSTERY: The last plate of party Jollof disappeared at 2 AM! Defend your alibi and accuse another object in this room!',
+    ),
+    (
+      emoji: '👑',
+      title: 'Chief of the Room',
+      subtitle: 'Campaign for the 👑 House Crown and expose your rivals!',
+      vibe: SquadVibe.bossAndRebels,
+      prompt: 'DAILY CHALLENGE — CHIEF OF THE ROOM: Debate who truly runs this house and why the other objects should bow down to you!',
+    ),
+    (
+      emoji: '🎤',
+      title: 'Accra Roast Cypher',
+      subtitle: 'Drop 2-line comedic roast bars aimed at the squad!',
+      vibe: SquadVibe.rivals,
+      prompt: 'DAILY CHALLENGE — ROAST CYPHER: Drop a funny 2-line playful roast rhyme aimed directly at another object in this room!',
+    ),
+    (
+      emoji: '🤫',
+      title: 'Midnight House Gossip',
+      subtitle: 'Spill the funniest secret about what happens when the human leaves!',
+      vibe: SquadVibe.besties,
+      prompt: 'DAILY CHALLENGE — MIDNIGHT GOSSIP: Spill the funniest secret you have seen in this house when nobody is watching!',
+    ),
+  ];
+
+  ({String emoji, String title, String subtitle, SquadVibe vibe, String prompt}) get _todayChallenge {
+    final now = DateTime.now();
+    final idx = (now.year * 366 + now.month * 31 + now.day) % _dailyChallenges.length;
+    return _dailyChallenges[idx];
+  }
+
+  /// Computes per-object MVP crown counts and battle counts across all saved meetings.
+  ({Map<String, int> mvpWins, Map<String, int> battles, SavedObject? champion}) _computeStats() {
+    final mvpWins = <String, int>{};
+    final battles = <String, int>{};
+    for (final m in widget.meetings) {
+      for (final id in m.participantIds) {
+        battles[id] = (battles[id] ?? 0) + 1;
+      }
+      final idx = m.mvpIndex;
+      if (idx != null && idx >= 0 && idx < m.participantIds.length) {
+        final winnerId = m.participantIds[idx];
+        mvpWins[winnerId] = (mvpWins[winnerId] ?? 0) + 1;
+      }
+    }
+    SavedObject? champion;
+    var bestWins = 0;
+    for (final obj in widget.saved) {
+      final w = mvpWins[obj.id] ?? 0;
+      if (w > bestWins) {
+        bestWins = w;
+        champion = obj;
+      }
+    }
+    return (mvpWins: mvpWins, battles: battles, champion: champion);
+  }
 
   void _onDestinationSelected(int index) {
     HapticFeedback.selectionClick();
@@ -299,8 +385,86 @@ class _ReadyHomeState extends State<ReadyHome> {
       );
     }
 
+    final stats = _computeStats();
+    final challenge = _todayChallenge;
+
     return CustomScrollView(
       slivers: [
+        if (widget.onStartChallenge != null && widget.saved.length >= 2)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(20, 8, 20, 8),
+            sliver: SliverToBoxAdapter(
+              child: Card(
+                clipBehavior: Clip.antiAlias,
+                child: InkWell(
+                  onTap: () {
+                    HapticFeedback.mediumImpact();
+                    widget.onStartChallenge!(challenge.vibe, challenge.prompt);
+                  },
+                  child: Container(
+                    padding: const EdgeInsets.all(16),
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        colors: [
+                          splashOrbColor.withValues(alpha: 0.16),
+                          Palette.inkRaised,
+                        ],
+                        begin: Alignment.topLeft,
+                        end: Alignment.bottomRight,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 46,
+                          height: 46,
+                          alignment: Alignment.center,
+                          decoration: BoxDecoration(
+                            color: Palette.surfaceContainer,
+                            borderRadius: BorderRadius.circular(14),
+                            border: Border.all(color: splashOrbColor.withValues(alpha: 0.4)),
+                          ),
+                          child: Text(challenge.emoji, style: const TextStyle(fontSize: 22)),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'DAILY CHALLENGE',
+                                style: TextStyle(
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: 0.8,
+                                  color: splashOrbColor,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                challenge.title,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontFamily: voiceFont, fontSize: 19, color: Palette.bone),
+                              ),
+                              Text(
+                                challenge.subtitle,
+                                maxLines: 2,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(fontSize: 12, color: Palette.muted),
+                              ),
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        Icon(Icons.play_circle_filled_rounded, color: splashOrbColor, size: 32),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          ),
         SliverPadding(
           padding: const EdgeInsets.fromLTRB(20, 8, 20, 12),
           sliver: SliverToBoxAdapter(
@@ -315,9 +479,16 @@ class _ReadyHomeState extends State<ReadyHome> {
                         style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600, color: Palette.bone),
                       ),
                       const SizedBox(height: 2),
-                      const Text(
-                        'Tap to chat · Hold to edit or remove',
-                        style: TextStyle(fontSize: 13, color: Palette.muted),
+                      Text(
+                        stats.champion != null
+                            ? '👑 House Champ: ${stats.champion!.persona.characterName} (${stats.mvpWins[stats.champion!.id]} wins)'
+                            : 'Tap to chat · Hold to edit or remove',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 13,
+                          color: stats.champion != null ? Palette.warn : Palette.muted,
+                        ),
                       ),
                     ],
                   ),
@@ -351,6 +522,8 @@ class _ReadyHomeState extends State<ReadyHome> {
               (context, i) {
                 final item = widget.saved[i];
                 final accent = Palette.accent(item.persona.category);
+                final wins = stats.mvpWins[item.id] ?? 0;
+                final battleCount = stats.battles[item.id] ?? 0;
                 return Card(
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
@@ -360,24 +533,50 @@ class _ReadyHomeState extends State<ReadyHome> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Expanded(
-                          child: Container(
-                            width: double.infinity,
-                            padding: const EdgeInsets.all(12),
-                            decoration: BoxDecoration(
-                              gradient: RadialGradient(
-                                colors: [
-                                  accent.withValues(alpha: 0.16),
-                                  Palette.surfaceContainer,
-                                ],
-                                radius: 0.85,
-                              ),
-                            ),
-                            child: item.cutout.masked
-                                ? Image.memory(item.cutout.png, fit: BoxFit.contain, gaplessPlayback: true)
-                                : ClipRRect(
-                                    borderRadius: BorderRadius.circular(12),
-                                    child: Image.memory(item.cutout.png, fit: BoxFit.cover, gaplessPlayback: true),
+                          child: Stack(
+                            fit: StackFit.expand,
+                            children: [
+                              Container(
+                                width: double.infinity,
+                                padding: const EdgeInsets.all(12),
+                                decoration: BoxDecoration(
+                                  gradient: RadialGradient(
+                                    colors: [
+                                      accent.withValues(alpha: 0.16),
+                                      Palette.surfaceContainer,
+                                    ],
+                                    radius: 0.85,
                                   ),
+                                ),
+                                child: item.cutout.masked
+                                    ? Image.memory(item.cutout.png, fit: BoxFit.contain, gaplessPlayback: true)
+                                    : ClipRRect(
+                                        borderRadius: BorderRadius.circular(12),
+                                        child: Image.memory(item.cutout.png, fit: BoxFit.cover, gaplessPlayback: true),
+                                      ),
+                              ),
+                              if (wins > 0)
+                                Positioned(
+                                  top: 8,
+                                  right: 8,
+                                  child: Container(
+                                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                                    decoration: BoxDecoration(
+                                      color: Palette.ink.withValues(alpha: 0.82),
+                                      borderRadius: BorderRadius.circular(10),
+                                      border: Border.all(color: Palette.warn.withValues(alpha: 0.6)),
+                                    ),
+                                    child: Text(
+                                      '👑 $wins',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w700,
+                                        color: Palette.warn,
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
                           ),
                         ),
                         Padding(
@@ -393,7 +592,9 @@ class _ReadyHomeState extends State<ReadyHome> {
                               ),
                               const SizedBox(height: 2),
                               Text(
-                                item.persona.identifiedAs,
+                                battleCount > 0
+                                    ? '${item.persona.identifiedAs} · $battleCount battle${battleCount == 1 ? '' : 's'}'
+                                    : item.persona.identifiedAs,
                                 maxLines: 1,
                                 overflow: TextOverflow.ellipsis,
                                 style: const TextStyle(fontSize: 12, color: Palette.muted),

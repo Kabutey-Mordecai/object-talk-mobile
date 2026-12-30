@@ -79,11 +79,13 @@ class MeetScreen extends StatefulWidget {
     required this.participants,
     this.vibe = SquadVibe.rivals,
     this.initialMeeting,
+    this.initialTopic,
   });
 
   final List<SavedObject> participants;
   final SquadVibe vibe;
   final SavedMeeting? initialMeeting;
+  final String? initialTopic;
 
   @override
   State<MeetScreen> createState() => _MeetScreenState();
@@ -221,6 +223,12 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
     if (widget.initialMeeting != null && _turns.isNotEmpty) {
       _autoPlay = false;
     } else {
+      final topic = widget.initialTopic?.trim();
+      if (topic != null && topic.isNotEmpty) {
+        _turns.add(_GroupTurn(speakerIndex: -1, text: '🔥 Daily Challenge: $topic'));
+        _pendingNudge = topic;
+        _recordHostCardClip('🔥 Daily Challenge: $topic');
+      }
       unawaited(_runNextTurn());
     }
   }
@@ -839,19 +847,27 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
     _pauseForInterruption();
     await _voice.stop();
     if (!mounted) return;
+    final picked = await showHighlightPickerSheet(
+      context,
+      clips: List<RecordedTurnClip>.of(_recordedClips),
+      personas: _personas,
+    );
+    if (!mounted || picked == null || picked.clips.isEmpty) return;
     showVideoExportDialog(context);
     ({String path, bool gallerySaved})? exported;
     try {
       exported = await exportGroupVideo(
         personas: _personas,
         cutouts: widget.participants.map((p) => p.cutout).toList(),
-        clips: List<RecordedTurnClip>.of(_recordedClips),
+        clips: picked.clips,
         vibeLabel: widget.vibe.label,
         mvpIndex: _mvpIndex,
       );
-      _savedVideoPath = exported.path;
-      _savedVideoClipCount = _recordedClips.length;
-      _persistMeeting();
+      if (picked.isFull) {
+        _savedVideoPath = exported.path;
+        _savedVideoClipCount = _recordedClips.length;
+        _persistMeeting();
+      }
     } catch (e) {
       debugPrint('Share video clip failed: $e');
       if (mounted) {

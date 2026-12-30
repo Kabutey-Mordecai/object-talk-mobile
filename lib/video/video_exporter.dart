@@ -260,3 +260,214 @@ Future<void> shareExistingVideo(String mp4Path, String title) async {
     ),
   );
 }
+
+/// Interactive "Best Of" Highlight Picker bottom sheet.
+/// Lets the user export **Full Banter**, **Last 30s**, or checkbox-pick
+/// specific lines to cut a tight, viral TikTok/WhatsApp Status clip.
+Future<({List<RecordedTurnClip> clips, bool isFull})?> showHighlightPickerSheet(
+  BuildContext context, {
+  required List<RecordedTurnClip> clips,
+  required List<Persona> personas,
+}) {
+  if (clips.length <= 2) {
+    return Future.value((clips: clips, isFull: true));
+  }
+  return showModalBottomSheet<({List<RecordedTurnClip> clips, bool isFull})>(
+    context: context,
+    isScrollControlled: true,
+    builder: (sheetCtx) => _HighlightPickerSheet(clips: clips, personas: personas),
+  );
+}
+
+class _HighlightPickerSheet extends StatefulWidget {
+  const _HighlightPickerSheet({required this.clips, required this.personas});
+  final List<RecordedTurnClip> clips;
+  final List<Persona> personas;
+
+  @override
+  State<_HighlightPickerSheet> createState() => _HighlightPickerSheetState();
+}
+
+class _HighlightPickerSheetState extends State<_HighlightPickerSheet> {
+  late final Set<int> _selected = {for (var i = 0; i < widget.clips.length; i++) i};
+  String _preset = 'full'; // full, last30, custom
+
+  void _selectAll() {
+    HapticFeedback.selectionClick();
+    setState(() {
+      _preset = 'full';
+      _selected
+        ..clear()
+        ..addAll(List.generate(widget.clips.length, (i) => i));
+    });
+  }
+
+  void _selectLast30s() {
+    HapticFeedback.selectionClick();
+    final picked = <int>{};
+    var accMs = 0;
+    for (var i = widget.clips.length - 1; i >= 0; i--) {
+      final d = widget.clips[i].durationMs;
+      if (picked.isNotEmpty && accMs + d > 30000) break;
+      picked.add(i);
+      accMs += d + 260;
+    }
+    setState(() {
+      _preset = 'last30';
+      _selected
+        ..clear()
+        ..addAll(picked);
+    });
+  }
+
+  void _toggle(int i) {
+    HapticFeedback.selectionClick();
+    setState(() {
+      if (_selected.contains(i)) {
+        _selected.remove(i);
+      } else {
+        _selected.add(i);
+      }
+      _preset = _selected.length == widget.clips.length ? 'full' : 'custom';
+    });
+  }
+
+  int get _totalSeconds {
+    var ms = 0;
+    for (final i in _selected) {
+      ms += widget.clips[i].durationMs + 260;
+    }
+    return (ms / 1000).ceil();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final sortedIndices = _selected.toList()..sort();
+    final ready = sortedIndices.isNotEmpty;
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.72,
+      minChildSize: 0.45,
+      maxChildSize: 0.92,
+      builder: (_, scrollController) => SafeArea(
+        top: false,
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Pick Highlight Clips',
+                    style: TextStyle(fontFamily: voiceFont, fontSize: 24, color: Palette.bone),
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '${sortedIndices.length} of ${widget.clips.length} clips selected · ~${_totalSeconds}s',
+                    style: const TextStyle(fontSize: 13, color: Palette.muted),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      ChoiceChip(
+                        selected: _preset == 'full',
+                        showCheckmark: false,
+                        label: const Text('Full Banter'),
+                        selectedColor: Palette.bone,
+                        labelStyle: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: _preset == 'full' ? Palette.ink : Palette.bone,
+                        ),
+                        backgroundColor: Palette.inkRaised,
+                        side: const BorderSide(color: Palette.inkLine),
+                        onSelected: (_) => _selectAll(),
+                      ),
+                      const SizedBox(width: 8),
+                      ChoiceChip(
+                        selected: _preset == 'last30',
+                        showCheckmark: false,
+                        label: const Text('Last 30s ⚡'),
+                        selectedColor: Palette.bone,
+                        labelStyle: TextStyle(
+                          fontSize: 12,
+                          fontWeight: FontWeight.w600,
+                          color: _preset == 'last30' ? Palette.ink : Palette.bone,
+                        ),
+                        backgroundColor: Palette.inkRaised,
+                        side: const BorderSide(color: Palette.inkLine),
+                        onSelected: (_) => _selectLast30s(),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: Palette.inkLine),
+            Expanded(
+              child: ListView.separated(
+                controller: scrollController,
+                padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
+                itemCount: widget.clips.length,
+                separatorBuilder: (_, _) => const SizedBox(height: 6),
+                itemBuilder: (_, i) {
+                  final clip = widget.clips[i];
+                  final checked = _selected.contains(i);
+                  final isHost = clip.speakerIndex < 0;
+                  final persona = !isHost && clip.speakerIndex < widget.personas.length
+                      ? widget.personas[clip.speakerIndex]
+                      : null;
+                  final accent = isHost
+                      ? Palette.warn
+                      : (persona != null ? Palette.accent(persona.category) : Palette.muted);
+                  final secs = (clip.durationMs / 1000).ceil();
+                  return CheckboxListTile(
+                    value: checked,
+                    onChanged: (_) => _toggle(i),
+                    activeColor: accent,
+                    checkColor: Palette.ink,
+                    tileColor: checked ? Palette.surfaceHigh : Palette.inkRaised,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: BorderSide(color: checked ? accent.withValues(alpha: 0.5) : Palette.inkLine),
+                    ),
+                    title: Text(
+                      isHost ? 'STAGE MOMENT · ${secs}s' : '${persona?.characterName ?? 'Object'} · ${secs}s',
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: accent),
+                    ),
+                    subtitle: Text(
+                      clip.text,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 14, color: Palette.bone),
+                    ),
+                  );
+                },
+              ),
+            ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 8, 20, 16),
+              child: SizedBox(
+                width: double.infinity,
+                child: FilledButton.icon(
+                  onPressed: ready
+                      ? () => Navigator.pop(
+                            context,
+                            (
+                              clips: [for (final i in sortedIndices) widget.clips[i]],
+                              isFull: sortedIndices.length == widget.clips.length,
+                            ),
+                          )
+                      : null,
+                  icon: const Icon(Icons.movie_creation_rounded, size: 20),
+                  label: Text(ready ? 'Export MP4 (~${_totalSeconds}s)' : 'Pick at least 1 clip'),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}

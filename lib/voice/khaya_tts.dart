@@ -13,14 +13,18 @@ import '../ai/persona.dart';
 /// `--dart-define-from-file=.env.local` so the key is never committed to git.
 class KhayaTts {
   static const _apiKey = String.fromEnvironment('KHAYA_API_KEY');
+  static const _proxyUrl = String.fromEnvironment('TTS_PROXY_URL');
+  static const _proxyToken = String.fromEnvironment('TTS_PROXY_TOKEN');
   static final _endpoint = Uri.parse('https://api.khaya.ai/tts/v1/synthesize');
   static const _timeout = Duration(seconds: 12);
 
   static bool _creditsExhausted = false;
   static DateTime? _rateLimitedUntil;
 
-  /// True when a Khaya API key was provided at build time.
-  static bool get isConfigured => _apiKey.isNotEmpty;
+  static bool get _useProxy => _proxyUrl.isNotEmpty;
+
+  /// True when either the Cloudflare Worker proxy or a local Khaya API key is set.
+  static bool get isConfigured => _useProxy || _apiKey.isNotEmpty;
 
   static const _femaleVoices = {
     'Aoede',
@@ -121,10 +125,14 @@ class KhayaTts {
     final clock = Stopwatch()..start();
     final client = HttpClient()..connectionTimeout = _timeout;
     try {
-      final req = await client.postUrl(_endpoint).timeout(_timeout);
-      req.headers
-        ..set(HttpHeaders.authorizationHeader, 'Bearer $_apiKey')
-        ..set(HttpHeaders.contentTypeHeader, 'application/json');
+      final targetUri = _useProxy ? Uri.parse('${_proxyUrl.replaceAll(RegExp(r'/$'), '')}/khaya/tts') : _endpoint;
+      final req = await client.postUrl(targetUri).timeout(_timeout);
+      req.headers.set(HttpHeaders.contentTypeHeader, 'application/json');
+      if (_useProxy) {
+        if (_proxyToken.isNotEmpty) req.headers.set('X-App-Token', _proxyToken);
+      } else {
+        req.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_apiKey');
+      }
       req.add(utf8.encode(jsonEncode({
         'text': cleaned,
         'language': lang,

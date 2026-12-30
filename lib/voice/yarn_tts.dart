@@ -13,6 +13,8 @@ import '../ai/persona.dart';
 /// `--dart-define-from-file=.env.local` so the key is never committed to git.
 class YarnTts {
   static const _apiKey = String.fromEnvironment('YARNGPT_API_KEY');
+  static const _proxyUrl = String.fromEnvironment('TTS_PROXY_URL');
+  static const _proxyToken = String.fromEnvironment('TTS_PROXY_TOKEN');
   static final _ttsEndpoint = Uri.parse('https://api.yarngpt.ai/api/v1/tts');
   static const _requestTimeout = Duration(seconds: 8);
   static const _pollInterval = Duration(milliseconds: 250);
@@ -22,8 +24,10 @@ class YarnTts {
   static bool _creditsExhausted = false;
   static DateTime? _rateLimitedUntil;
 
-  /// True when a YarnGPT API key was provided at build time.
-  static bool get isConfigured => _apiKey.isNotEmpty;
+  static bool get _useProxy => _proxyUrl.isNotEmpty;
+
+  /// True when either the Cloudflare Worker proxy or a local YarnGPT key is set.
+  static bool get isConfigured => _useProxy || _apiKey.isNotEmpty;
 
   static const _femaleGeminiVoices = {
     'Aoede',
@@ -116,11 +120,17 @@ class YarnTts {
     try {
       // 1. Submit TTS job
       final idemKey = 'ot-${DateTime.now().microsecondsSinceEpoch}-${_reqSeq++}';
-      final postReq = await client.postUrl(_ttsEndpoint).timeout(_requestTimeout);
+      final baseProxy = _proxyUrl.replaceAll(RegExp(r'/$'), '');
+      final submitUri = _useProxy ? Uri.parse('$baseProxy/yarngpt/tts') : _ttsEndpoint;
+      final postReq = await client.postUrl(submitUri).timeout(_requestTimeout);
       postReq.headers
-        ..set(HttpHeaders.authorizationHeader, 'Bearer $_apiKey')
         ..set(HttpHeaders.contentTypeHeader, 'application/json')
         ..set('Idempotency-Key', idemKey);
+      if (_useProxy) {
+        if (_proxyToken.isNotEmpty) postReq.headers.set('X-App-Token', _proxyToken);
+      } else {
+        postReq.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_apiKey');
+      }
       postReq.add(utf8.encode(jsonEncode({
         'text': text,
         'voice': voice,
@@ -148,14 +158,20 @@ class YarnTts {
       }
 
       // 2. Poll until completed
-      final statusUri = Uri.parse('https://api.yarngpt.ai/api/v1/status/$jobId');
+      final statusUri = _useProxy
+          ? Uri.parse('$baseProxy/yarngpt/status/$jobId')
+          : Uri.parse('https://api.yarngpt.ai/api/v1/status/$jobId');
       final deadline = DateTime.now().add(_maxPollTime);
       String? audioUrl;
       while (DateTime.now().isBefore(deadline)) {
         await Future<void>.delayed(_pollInterval);
         if (isCancelled?.call() == true) throw StateError('YarnGPT synthesis cancelled');
         final pollReq = await client.getUrl(statusUri).timeout(_requestTimeout);
-        pollReq.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_apiKey');
+        if (_useProxy) {
+          if (_proxyToken.isNotEmpty) pollReq.headers.set('X-App-Token', _proxyToken);
+        } else {
+          pollReq.headers.set(HttpHeaders.authorizationHeader, 'Bearer $_apiKey');
+        }
         final pollResp = await pollReq.close().timeout(_requestTimeout);
         final pollBody = await utf8.decoder.bind(pollResp).join().timeout(_requestTimeout);
         if (pollResp.statusCode != 200) {
