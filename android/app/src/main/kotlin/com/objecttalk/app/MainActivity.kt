@@ -191,7 +191,7 @@ class MainActivity : FlutterActivity() {
                 }
                 ioExecutor.execute {
                     try {
-                        val path = VideoClipExporter.export(
+                        val exported = VideoClipExporter.export(
                             context = applicationContext,
                             participants = participants,
                             segments = segments,
@@ -200,8 +200,16 @@ class MainActivity : FlutterActivity() {
                             vibeLabel = vibeLabel,
                             mvpIndex = mvpIndex,
                         )
-                        mainHandler.post { result.success(path) }
+                        mainHandler.post {
+                            result.success(
+                                mapOf(
+                                    "path" to exported.path,
+                                    "gallerySaved" to exported.gallerySaved,
+                                ),
+                            )
+                        }
                     } catch (t: Throwable) {
+                        android.util.Log.e("VideoClipExporter", "exportClip failed", t)
                         mainHandler.post { result.error("EXPORT", t.message ?: "Video export failed", null) }
                     }
                 }

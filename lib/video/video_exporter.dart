@@ -104,10 +104,10 @@ Uint8List resamplePcm16(Uint8List pcm, int fromRate, int toRate) {
 }
 
 /// Exports the latest recorded Group Chat turns into a vertical 9:16 MP4
-/// (720×1280, H.264 + AAC) via Android's native `MediaCodec` + `MediaMuxer`,
-/// saves a permanent copy into the phone's Gallery (`Movies/Object Talk`),
-/// opens the OS share sheet, and returns the saved MP4 file path.
-Future<String> exportAndShareGroupVideo({
+/// (720×1280, H.264 + AAC) via Android's native `MediaCodec` + `MediaMuxer`
+/// and saves a permanent copy into the phone's Gallery (`Movies/Object Talk`).
+/// Returns the saved local MP4 file path and whether the Gallery copy succeeded.
+Future<({String path, bool gallerySaved})> exportGroupVideo({
   required List<Persona> personas,
   required List<Cutout> cutouts,
   required List<RecordedTurnClip> clips,
@@ -130,7 +130,7 @@ Future<String> exportAndShareGroupVideo({
       },
   ];
 
-  final mp4Path = await _videoChannel.invokeMethod<String>('exportClip', {
+  final res = await _videoChannel.invokeMethod<Object?>('exportClip', {
     'participants': participants,
     'segments': stitched.segments,
     'pcm': stitched.pcm,
@@ -138,18 +138,19 @@ Future<String> exportAndShareGroupVideo({
     'vibeLabel': vibeLabel,
     'mvpIndex': ?mvpIndex,
   });
+  String? mp4Path;
+  var gallerySaved = false;
+  if (res is Map) {
+    mp4Path = res['path'] as String?;
+    gallerySaved = res['gallerySaved'] == true;
+  } else if (res is String) {
+    mp4Path = res;
+    gallerySaved = true;
+  }
   if (mp4Path == null || mp4Path.isEmpty) {
     throw StateError('Video exporter returned no file path');
   }
-
-  final names = personas.map((p) => p.characterName).join(', ');
-  await SharePlus.instance.share(
-    ShareParams(
-      files: [XFile(mp4Path, mimeType: 'video/mp4')],
-      text: '$names going off in Object Talk! 🎬',
-    ),
-  );
-  return mp4Path;
+  return (path: mp4Path, gallerySaved: gallerySaved);
 }
 
 /// Re-saves an already-exported MP4 file into Android's Gallery (`Movies/Object Talk`).

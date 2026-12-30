@@ -680,9 +680,11 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
                 leading: const Icon(Icons.movie_creation_rounded, color: Palette.bone),
                 title: const Text('Full Banter Video (MP4)', style: TextStyle(color: Palette.bone, fontWeight: FontWeight.w600)),
                 subtitle: Text(
-                  _recordedClips.isEmpty
-                      ? 'Wait for a cloud voice line (YarnGPT / Khaya / Gemini) first'
-                      : 'Vertical 9:16 · ${_recordedClips.length} turn${_recordedClips.length == 1 ? '' : 's'} (~${(_recordedClips.fold<int>(0, (s, c) => s + c.durationMs) / 1000).ceil()}s) with cutouts & subtitles',
+                  _recordedClips.isNotEmpty
+                      ? 'Vertical 9:16 · ${_recordedClips.length} turn${_recordedClips.length == 1 ? '' : 's'} (~${(_recordedClips.fold<int>(0, (s, c) => s + c.durationMs) / 1000).ceil()}s) with cutouts & subtitles'
+                      : (_savedVideoPath != null && _savedVideoPath!.isNotEmpty)
+                          ? 'Saved MP4 ready to save to Gallery & share'
+                          : 'Wait for a cloud voice line (YarnGPT / Khaya / Gemini) first',
                   style: const TextStyle(color: Palette.muted, fontSize: 12),
                 ),
                 onTap: () => Navigator.pop(sheetCtx, 'video'),
@@ -752,16 +754,16 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
         ),
       ),
     );
-    String? exportedPath;
+    ({String path, bool gallerySaved})? exported;
     try {
-      exportedPath = await exportAndShareGroupVideo(
+      exported = await exportGroupVideo(
         personas: _personas,
         cutouts: widget.participants.map((p) => p.cutout).toList(),
         clips: List<RecordedTurnClip>.of(_recordedClips),
         vibeLabel: widget.vibe.label,
         mvpIndex: _mvpIndex,
       );
-      _savedVideoPath = exportedPath;
+      _savedVideoPath = exported.path;
       _persistMeeting();
     } catch (e) {
       debugPrint('Share video clip failed: $e');
@@ -771,13 +773,17 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
     } finally {
       if (mounted) {
         Navigator.of(context, rootNavigator: true).pop();
-        if (exportedPath != null) {
-          ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
-            content: Text('Video saved to Gallery → Movies/Object Talk!'),
-          ));
-        }
       }
     }
+    if (!mounted || exported == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(
+        exported.gallerySaved
+            ? 'Video saved to Gallery → Movies/Object Talk!'
+            : 'Video saved in Meetings tab (Gallery copy failed).',
+      ),
+    ));
+    await shareExistingVideo(exported.path, _roomTitle);
   }
 
   Future<void> _shareGroupCard() async {

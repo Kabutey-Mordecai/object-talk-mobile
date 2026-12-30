@@ -22,6 +22,7 @@ import android.provider.MediaStore
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
+import android.util.Log
 import java.io.File
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -59,6 +60,11 @@ object VideoClipExporter {
         val envelope: List<Double>,
     )
 
+    data class ExportResult(
+        val path: String,
+        val gallerySaved: Boolean,
+    )
+
     fun export(
         context: Context,
         participants: List<ParticipantInput>,
@@ -67,7 +73,7 @@ object VideoClipExporter {
         sampleRate: Int,
         vibeLabel: String,
         mvpIndex: Int?,
-    ): String {
+    ): ExportResult {
         val totalDurationMs = segments.maxOfOrNull { it.startMs + it.durationMs }?.coerceAtLeast(1000) ?: 1000
         val totalFrames = max(1, (totalDurationMs * FPS) / 1000)
         val videosDir = File(context.filesDir, "saved_videos").apply { if (!exists()) mkdirs() }
@@ -94,21 +100,38 @@ object VideoClipExporter {
                 if (b != null && !b.isRecycled) b.recycle()
             }
         }
+        if (videoPackets.isEmpty()) {
+            throw IllegalStateException("Video encoder produced 0 frames")
+        }
 
         // 2. Encode all AAC audio packets
         val (audioFormat, audioPackets) = encodeAudio(pcmBytes, sampleRate)
+        if (audioPackets.isEmpty()) {
+            throw IllegalStateException("Audio encoder produced 0 packets")
+        }
 
-        // 3. Mux both tracks into MP4
+        // 3. Interleave video & audio tracks by timestamp into MP4 so WhatsApp,
+        // TikTok, Instagram, and Android Gallery play and seek cleanly.
         val muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         try {
             val vTrack = muxer.addTrack(videoFormat)
             val aTrack = muxer.addTrack(audioFormat)
             muxer.start()
-            for (pkt in videoPackets) {
-                muxer.writeSampleData(vTrack, ByteBuffer.wrap(pkt.data), pkt.info)
-            }
-            for (pkt in audioPackets) {
-                muxer.writeSampleData(aTrack, ByteBuffer.wrap(pkt.data), pkt.info)
+            var vi = 0
+            var ai = 0
+            while (vi < videoPackets.size || ai < audioPackets.size) {
+                val takeVideo = when {
+                    ai >= audioPackets.size -> true
+                    vi >= videoPackets.size -> false
+                    else -> videoPackets[vi].info.presentationTimeUs <= audioPackets[ai].info.presentationTimeUs
+                }
+                if (takeVideo) {
+                    val pkt = videoPackets[vi++]
+                    muxer.writeSampleData(vTrack, ByteBuffer.wrap(pkt.data), pkt.info)
+                } else {
+                    val pkt = audioPackets[ai++]
+                    muxer.writeSampleData(aTrack, ByteBuffer.wrap(pkt.data), pkt.info)
+                }
             }
             muxer.stop()
         } finally {
@@ -116,8 +139,9 @@ object VideoClipExporter {
         }
         // Also copy straight into the phone's Gallery (Movies/Object Talk) so the
         // user can always find & upload it from Photos / Gallery / TikTok / WhatsApp.
-        saveToGallery(context, outFile, fileName)
-        return outFile.absolutePath
+        val gallerySaved = saveToGallery(context, outFile, fileName)
+        Log.i("VideoClipExporter", "Exported ${outFile.length()} bytes (${videoPackets.size}v/${audioPackets.size}a), gallerySaved=$gallerySaved")
+        return ExportResult(path = outFile.absolutePath, gallerySaved = gallerySaved)
     }
 
     /** Copies [sourceFile] into Android's public Movies/Object Talk Gallery album. */
@@ -147,7 +171,8 @@ object VideoClipExporter {
                 sourceFile.copyTo(File(moviesDir, displayName), overwrite = true)
                 true
             }
-        } catch (_: Throwable) {
+        } catch (t: Throwable) {
+            Log.e("VideoClipExporter", "saveToGallery failed", t)
             false
         }
     }
@@ -167,6 +192,9 @@ object VideoClipExporter {
             setInteger(MediaFormat.KEY_BIT_RATE, VIDEO_BITRATE)
             setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
             setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
+            }
         }
         val encoder = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
         encoder.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
@@ -197,7 +225,8 @@ object VideoClipExporter {
                             val bytes = ByteArray(info.size)
                             buf.get(bytes)
                             val copyInfo = MediaCodec.BufferInfo().apply {
-                                set(0, bytes.size, emittedFrames * (1_000_000L / FPS), info.flags)
+                                val cleanFlags = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME
+                                set(0, bytes.size, emittedFrames * (1_000_000L / FPS), cleanFlags)
                             }
                             emittedFrames++
                             packets.add(EncodedPacket(bytes, copyInfo))
@@ -300,10 +329,14 @@ object VideoClipExporter {
                             outBuf.limit(info.offset + info.size)
                             val bytes = ByteArray(info.size)
                             outBuf.get(bytes)
-                            val ptsUs = max(lastAudioPtsUs, info.presentationTimeUs)
+                            val ptsUs = if (packets.isEmpty()) {
+                                max(0L, info.presentationTimeUs)
+                            } else {
+                                max(lastAudioPtsUs + 1L, info.presentationTimeUs)
+                            }
                             lastAudioPtsUs = ptsUs
                             val copyInfo = MediaCodec.BufferInfo().apply {
-                                set(0, bytes.size, ptsUs, info.flags)
+                                set(0, bytes.size, ptsUs, 0)
                             }
                             packets.add(EncodedPacket(bytes, copyInfo))
                         }
