@@ -7,6 +7,7 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Path
 import android.graphics.RadialGradient
 import android.graphics.Rect
 import android.graphics.RectF
@@ -38,11 +39,16 @@ import kotlin.math.sin
  * zero external native dependencies.
  */
 object VideoClipExporter {
-    private const val WIDTH = 720
-    private const val HEIGHT = 1280
-    private const val FPS = 20
-    private const val VIDEO_BITRATE = 1_800_000
-    private const val AUDIO_BITRATE = 128_000
+    // Full HD 9:16 vertical video (TikTok / Reels / WhatsApp Status standard).
+    // Logical drawing coordinates stay 720x1280 and scale 1.5x onto the 1080x1920
+    // surface so every font, gradient, border, and cutout renders at razor-sharp 1080p.
+    private const val WIDTH = 1080
+    private const val HEIGHT = 1920
+    private const val LOGICAL_W = 720f
+    private const val LOGICAL_H = 1280f
+    private const val FPS = 30
+    private const val VIDEO_BITRATE = 6_000_000
+    private const val AUDIO_BITRATE = 192_000
     private const val TIMEOUT_US = 10_000L
 
     data class ParticipantInput(
@@ -191,7 +197,7 @@ object VideoClipExporter {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
             setInteger(MediaFormat.KEY_BIT_RATE, VIDEO_BITRATE)
             setInteger(MediaFormat.KEY_FRAME_RATE, FPS)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 1)
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
             }
@@ -250,6 +256,7 @@ object VideoClipExporter {
                         bitmaps = bitmaps,
                         activeSegment = seg,
                         timeMs = timeMs,
+                        totalDurationMs = max(1000, (totalFrames * 1000) / FPS),
                         vibeLabel = vibeLabel,
                         mvpIndex = mvpIndex,
                     )
@@ -358,13 +365,20 @@ object VideoClipExporter {
         bitmaps: List<Bitmap?>,
         activeSegment: SegmentInput,
         timeMs: Int,
+        totalDurationMs: Int,
         vibeLabel: String,
         mvpIndex: Int?,
     ) {
-        val bg = Color.parseColor("#111010")
-        val cardBg = Color.parseColor("#1D1B1A")
-        val bone = Color.parseColor("#F5EFE6")
-        val muted = Color.parseColor("#9C948B")
+        canvas.save()
+        canvas.scale(WIDTH / LOGICAL_W, HEIGHT / LOGICAL_H)
+
+        val bg = Color.parseColor("#14110F")
+        val surface = Color.parseColor("#1C1815")
+        val cardBg = Color.parseColor("#221D19")
+        val lineColor = Color.parseColor("#332C27")
+        val bone = Color.parseColor("#F2EDE6")
+        val muted = Color.parseColor("#A79F95")
+        val gold = Color.parseColor("#E2B56B")
 
         canvas.drawColor(bg)
 
@@ -376,132 +390,234 @@ object VideoClipExporter {
         val envIdx = localMs / 30
         val level = if (envIdx in activeSegment.envelope.indices) activeSegment.envelope[envIdx].toFloat() else 0f
 
-        // Soft radial spotlight glow
-        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        // Soft studio radial glow behind the stage (dithered to avoid dark banding)
+        val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
             shader = RadialGradient(
-                WIDTH / 2f,
-                HEIGHT * 0.36f,
-                WIDTH * 0.62f,
-                Color.argb(72, Color.red(activeAccent), Color.green(activeAccent), Color.blue(activeAccent)),
+                LOGICAL_W / 2f,
+                LOGICAL_H * 0.34f,
+                LOGICAL_W * 0.72f,
+                Color.argb(64, Color.red(activeAccent), Color.green(activeAccent), Color.blue(activeAccent)),
                 Color.TRANSPARENT,
                 Shader.TileMode.CLAMP,
             )
         }
-        canvas.drawRect(0f, 0f, WIDTH.toFloat(), HEIGHT.toFloat(), glowPaint)
+        canvas.drawRect(0f, 0f, LOGICAL_W, LOGICAL_H, glowPaint)
 
-        // Top watermark / Vibe pill
-        val headerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = muted
-            textSize = 24f
+        // Top Header Pill: OBJECT TALK · Vibe
+        val title = if (vibeLabel.isNotBlank()) "OBJECT TALK  ·  $vibeLabel" else "OBJECT TALK"
+        val headerTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = bone
+            textSize = 22f
             textAlign = Paint.Align.CENTER
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
+            letterSpacing = 0.04f
         }
-        val title = if (vibeLabel.isNotBlank()) "OBJECT TALK  ·  $vibeLabel" else "OBJECT TALK"
-        canvas.drawText(title, WIDTH / 2f, 82f, headerPaint)
+        val pillW = (headerTextPaint.measureText(title) + 56f).coerceIn(220f, LOGICAL_W - 64f)
+        val pillRect = RectF((LOGICAL_W - pillW) / 2f, 44f, (LOGICAL_W + pillW) / 2f, 92f)
+        canvas.drawRoundRect(pillRect, 24f, 24f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cardBg })
+        canvas.drawRoundRect(
+            pillRect,
+            24f,
+            24f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = lineColor
+                style = Paint.Style.STROKE
+                strokeWidth = 2f
+            },
+        )
+        canvas.drawText(title, LOGICAL_W / 2f, pillRect.centerY() + 8f, headerTextPaint)
 
-        // Draw hovering participants (row for 2-3, 2x2 for 4)
+        // Video-Call Tile Grid Stage (y: 122..778)
         val count = participants.size.coerceIn(1, 4)
+        val stageLeft = 36f
+        val stageRight = LOGICAL_W - 36f
+        val stageTop = 122f
+        val stageBottom = 774f
+        val gap = 16f
+        val stageW = stageRight - stageLeft
+        val stageH = stageBottom - stageTop
+
+        val tileRects = when (count) {
+            1 -> listOf(RectF(stageLeft + 40f, stageTop, stageRight - 40f, stageBottom))
+            2 -> {
+                val tw = (stageW - gap) / 2f
+                listOf(
+                    RectF(stageLeft, stageTop + 20f, stageLeft + tw, stageBottom - 20f),
+                    RectF(stageLeft + tw + gap, stageTop + 20f, stageRight, stageBottom - 20f),
+                )
+            }
+            3 -> {
+                val tw = (stageW - gap) / 2f
+                val th = (stageH - gap) / 2f
+                listOf(
+                    RectF(stageLeft, stageTop, stageLeft + tw, stageTop + th),
+                    RectF(stageLeft + tw + gap, stageTop, stageRight, stageTop + th),
+                    RectF(stageLeft + stageW * 0.14f, stageTop + th + gap, stageRight - stageW * 0.14f, stageBottom),
+                )
+            }
+            else -> {
+                val tw = (stageW - gap) / 2f
+                val th = (stageH - gap) / 2f
+                listOf(
+                    RectF(stageLeft, stageTop, stageLeft + tw, stageTop + th),
+                    RectF(stageLeft + tw + gap, stageTop, stageRight, stageTop + th),
+                    RectF(stageLeft, stageTop + th + gap, stageLeft + tw, stageBottom),
+                    RectF(stageLeft + tw + gap, stageTop + th + gap, stageRight, stageBottom),
+                )
+            }
+        }
+
         val secs = timeMs / 1000.0
         val namePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textAlign = Paint.Align.CENTER
+            color = bone
+            textSize = if (count >= 3) 24f else 28f
             typeface = Typeface.create(Typeface.SERIF, Typeface.BOLD)
         }
-        val crownPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            textSize = 36f
-            textAlign = Paint.Align.CENTER
+        val badgeTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            textSize = 17f
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
 
         for (i in 0 until count) {
+            val rect = tileRects[i]
             val isActive = i == activeIdx
-            val cx: Float
-            val cy: Float
-            val maxSide: Float
-            if (count == 1) {
-                cx = WIDTH / 2f
-                cy = 440f
-                maxSide = 380f
-            } else if (count <= 3) {
-                val slotW = (WIDTH - 64f) / count
-                cx = 32f + slotW * (i + 0.5f)
-                cy = 440f
-                maxSide = if (count == 2) 270f else 195f
-            } else {
-                val col = i % 2
-                val row = i / 2
-                cx = if (col == 0) WIDTH * 0.28f else WIDTH * 0.72f
-                cy = if (row == 0) 310f else 575f
-                maxSide = 190f
-            }
-
-            val bob = (sin((secs + i * 0.9) * 2.0 * PI / 3.0) * 10.0).toFloat()
-            val scale = if (isActive) 1.04f + level * 0.14f else 0.86f
-            val bmp = bitmaps.getOrNull(i)
             val accent = participants[i].accentColor
+            val bmp = bitmaps.getOrNull(i)
+            val bob = (sin((secs + i * 0.9) * 2.0 * PI / 3.0) * 8.0).toFloat()
+            val scale = if (isActive) 1.02f + level * 0.10f else 0.92f
 
-            if (isActive) {
-                val ringPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-                    shader = RadialGradient(
-                        cx,
-                        cy + bob,
-                        maxSide * 0.72f,
-                        Color.argb((75 + (level * 70).toInt()).coerceIn(0, 180), Color.red(accent), Color.green(accent), Color.blue(accent)),
-                        Color.TRANSPARENT,
-                        Shader.TileMode.CLAMP,
-                    )
-                }
-                canvas.drawCircle(cx, cy + bob, maxSide * 0.72f, ringPaint)
+            // Tile rounded card background + category-tinted radial sheen
+            canvas.save()
+            val clipPath = Path().apply { addRoundRect(rect, 28f, 28f, Path.Direction.CW) }
+            canvas.clipPath(clipPath)
+            canvas.drawRect(rect, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = surface })
+            val tileGlow = Paint(Paint.ANTI_ALIAS_FLAG or Paint.DITHER_FLAG).apply {
+                shader = RadialGradient(
+                    rect.centerX(),
+                    rect.centerY() - 18f,
+                    max(rect.width(), rect.height()) * 0.65f,
+                    Color.argb(
+                        if (isActive) (75 + (level * 55).toInt()).coerceIn(0, 145) else 26,
+                        Color.red(accent),
+                        Color.green(accent),
+                        Color.blue(accent),
+                    ),
+                    Color.TRANSPARENT,
+                    Shader.TileMode.CLAMP,
+                )
             }
+            canvas.drawRect(rect, tileGlow)
 
+            // Object cutout centered inside tile (above nameplate)
             if (bmp != null) {
+                val availW = rect.width() - 36f
+                val availH = rect.height() - 96f
+                val maxSide = min(availW, availH) * scale
                 val aspect = bmp.width.toFloat() / max(1, bmp.height).toFloat()
-                var drawW = maxSide * scale
+                var drawW = maxSide
                 var drawH = drawW / aspect
-                if (drawH > maxSide * scale) {
-                    drawH = maxSide * scale
+                if (drawH > maxSide) {
+                    drawH = maxSide
                     drawW = drawH * aspect
                 }
-                val dst = RectF(cx - drawW / 2f, cy + bob - drawH / 2f, cx + drawW / 2f, cy + bob + drawH / 2f)
-                val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
-                    alpha = if (isActive) 255 else 155
+                val cx = rect.centerX()
+                val cy = rect.top + (rect.height() - 56f) / 2f + bob
+                val dst = RectF(cx - drawW / 2f, cy - drawH / 2f, cx + drawW / 2f, cy + drawH / 2f)
+                val imgPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG or Paint.DITHER_FLAG).apply {
+                    alpha = if (isActive) 255 else 175
                 }
                 canvas.drawBitmap(bmp, Rect(0, 0, bmp.width, bmp.height), dst, imgPaint)
             }
 
-            if (mvpIndex == i) {
-                canvas.drawText("👑", cx, cy + bob - maxSide * 0.52f, crownPaint)
+            // Top-left LIVE equalizer pill on active speaker tile
+            if (isActive) {
+                val liveRect = RectF(rect.left + 16f, rect.top + 16f, rect.left + 114f, rect.top + 48f)
+                canvas.drawRoundRect(
+                    liveRect,
+                    16f,
+                    16f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(205, 20, 17, 15) },
+                )
+                val barPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = accent }
+                val bars = floatArrayOf(6f + level * 10f, 10f + level * 12f, 7f + level * 9f)
+                for (b in bars.indices) {
+                    val bh = bars[b].coerceIn(6f, 20f)
+                    val bx = liveRect.left + 14f + b * 7f
+                    canvas.drawRoundRect(
+                        RectF(bx, liveRect.centerY() - bh / 2f, bx + 4f, liveRect.centerY() + bh / 2f),
+                        2f,
+                        2f,
+                        barPaint,
+                    )
+                }
+                badgeTextPaint.color = accent
+                canvas.drawText("LIVE", liveRect.left + 44f, liveRect.centerY() + 6f, badgeTextPaint)
             }
 
+            // Top-right MVP Crown pill
+            if (mvpIndex == i) {
+                val mvpRect = RectF(rect.right - 98f, rect.top + 16f, rect.right - 16f, rect.top + 48f)
+                canvas.drawRoundRect(
+                    mvpRect,
+                    16f,
+                    16f,
+                    Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(215, 20, 17, 15) },
+                )
+                badgeTextPaint.color = gold
+                canvas.drawText("👑 MVP", mvpRect.left + 12f, mvpRect.centerY() + 6f, badgeTextPaint)
+            }
+
+            // Bottom-left frosted character nameplate pill
+            val nameW = (namePaint.measureText(participants[i].name) + 32f).coerceAtMost(rect.width() - 28f)
+            val plateRect = RectF(rect.left + 14f, rect.bottom - 54f, rect.left + 14f + nameW, rect.bottom - 14f)
+            canvas.drawRoundRect(
+                plateRect,
+                14f,
+                14f,
+                Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.argb(205, 20, 17, 15) },
+            )
             namePaint.color = if (isActive) bone else muted
-            namePaint.textSize = if (count >= 3) 26f else 32f
-            canvas.drawText(participants[i].name, cx, cy + maxSide * 0.62f + 22f, namePaint)
+            canvas.drawText(participants[i].name, plateRect.left + 16f, plateRect.centerY() + 9f, namePaint)
+            canvas.restore()
+
+            // Crisp speaking ring border around the tile
+            val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = if (isActive) accent else lineColor
+                style = Paint.Style.STROKE
+                strokeWidth = if (isActive) 4.5f else 2f
+            }
+            canvas.drawRoundRect(rect, 28f, 28f, borderPaint)
         }
 
-        // Subtitle card at bottom
-        val cardRect = RectF(44f, 820f, WIDTH - 44f, 1170f)
-        val cardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cardBg }
-        val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = Color.argb(120, Color.red(activeAccent), Color.green(activeAccent), Color.blue(activeAccent))
-            style = Paint.Style.STROKE
-            strokeWidth = 3f
-        }
-        canvas.drawRoundRect(cardRect, 32f, 32f, cardPaint)
-        canvas.drawRoundRect(cardRect, 32f, 32f, borderPaint)
+        // Sleek Live Captions Card at bottom (y: 804..1182)
+        val cardRect = RectF(36f, 804f, LOGICAL_W - 36f, 1182f)
+        canvas.drawRoundRect(cardRect, 28f, 28f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = cardBg })
+        canvas.drawRoundRect(
+            cardRect,
+            28f,
+            28f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.argb(140, Color.red(activeAccent), Color.green(activeAccent), Color.blue(activeAccent))
+                style = Paint.Style.STROKE
+                strokeWidth = 3f
+            },
+        )
 
         val speakerName = participants.getOrNull(activeIdx)?.name ?: "Object"
         val crownPrefix = if (mvpIndex == activeIdx) "👑 " else ""
         val speakerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = activeAccent
-            textSize = 30f
+            textSize = 28f
             typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.BOLD)
         }
-        canvas.drawText("$crownPrefix$speakerName", cardRect.left + 32f, cardRect.top + 52f, speakerPaint)
+        canvas.drawText("$crownPrefix$speakerName", cardRect.left + 28f, cardRect.top + 48f, speakerPaint)
 
         val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
             color = bone
             textSize = 36f
             typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
         }
-        val textWidth = (cardRect.width() - 64f).toInt().coerceAtLeast(100)
+        val textWidth = (cardRect.width() - 56f).toInt().coerceAtLeast(100)
         val layout = StaticLayout.Builder.obtain(
             activeSegment.text,
             0,
@@ -514,16 +630,37 @@ object VideoClipExporter {
             .setMaxLines(6)
             .build()
         canvas.save()
-        canvas.translate(cardRect.left + 32f, cardRect.top + 74f)
+        canvas.translate(cardRect.left + 28f, cardRect.top + 68f)
         layout.draw(canvas)
         canvas.restore()
+
+        // Smooth video progress bar at the bottom edge of the caption card
+        val progress = (timeMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+        val barLeft = cardRect.left + 28f
+        val barRight = cardRect.right - 28f
+        val barY = cardRect.bottom - 20f
+        canvas.drawRoundRect(
+            RectF(barLeft, barY, barRight, barY + 5f),
+            3f,
+            3f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = lineColor },
+        )
+        canvas.drawRoundRect(
+            RectF(barLeft, barY, barLeft + (barRight - barLeft) * progress, barY + 5f),
+            3f,
+            3f,
+            Paint(Paint.ANTI_ALIAS_FLAG).apply { color = activeAccent },
+        )
 
         // Bottom subtle branding
         val footerPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
             color = muted
-            textSize = 22f
+            textSize = 21f
             textAlign = Paint.Align.CENTER
+            typeface = Typeface.create(Typeface.SANS_SERIF, Typeface.NORMAL)
         }
-        canvas.drawText("Made alive with Object Talk", WIDTH / 2f, HEIGHT - 46f, footerPaint)
+        canvas.drawText("Made alive with Object Talk", LOGICAL_W / 2f, LOGICAL_H - 42f, footerPaint)
+
+        canvas.restore()
     }
 }
