@@ -168,6 +168,8 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
       ));
       // Keep the entire banter session (up to 24 turns / ~2 minutes).
       if (_recordedClips.length > 24) _recordedClips.removeAt(0);
+      // New audio arrived, so any previously exported MP4 is now outdated.
+      _savedVideoPath = null;
       _persistMeeting(includeClips: true);
     };
     _savedVideoPath = widget.initialMeeting?.videoPath;
@@ -556,9 +558,10 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
     final loaded = await _meetingStore.loadClips(_meetingId);
     if (!mounted || _disposed || loaded.isEmpty) return;
     setState(() {
-      _recordedClips
-        ..clear()
-        ..addAll(loaded);
+      _recordedClips.insertAll(0, loaded);
+      if (_recordedClips.length > 24) {
+        _recordedClips.removeRange(0, _recordedClips.length - 24);
+      }
     });
   }
 

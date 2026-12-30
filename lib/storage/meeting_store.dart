@@ -127,9 +127,7 @@ class MeetingStore {
     for (var i = 0; i < clips.length; i++) {
       final c = clips[i];
       final pcmFile = File('${clipsDir.path}/clip_$i.pcm');
-      if (!await pcmFile.exists() || await pcmFile.length() != c.pcm.lengthInBytes) {
-        await pcmFile.writeAsBytes(c.pcm, flush: true);
-      }
+      await pcmFile.writeAsBytes(c.pcm, flush: true);
       manifest.add({
         'file': 'clip_$i.pcm',
         'speakerIndex': c.speakerIndex,

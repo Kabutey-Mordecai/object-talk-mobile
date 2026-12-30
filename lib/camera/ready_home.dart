@@ -551,7 +551,7 @@ class _ReadyHomeState extends State<ReadyHome> {
                             label: const Text('Open'),
                           ),
                         ),
-                      if (m.hasVideo && widget.onDownloadMeetingVideo != null) ...[
+                      if ((m.hasVideo || m.clipCount > 0) && widget.onDownloadMeetingVideo != null) ...[
                         const SizedBox(width: 10),
                         Expanded(
                           child: FilledButton.icon(
@@ -560,8 +560,11 @@ class _ReadyHomeState extends State<ReadyHome> {
                               textStyle: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600),
                             ),
                             onPressed: () => widget.onDownloadMeetingVideo!(m),
-                            icon: const Icon(Icons.download_rounded, size: 18),
-                            label: const Text('Save MP4'),
+                            icon: Icon(
+                              m.hasVideo ? Icons.download_rounded : Icons.movie_creation_rounded,
+                              size: 18,
+                            ),
+                            label: Text(m.hasVideo ? 'Save MP4' : 'Export MP4'),
                           ),
                         ),
                       ],

@@ -375,16 +375,102 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
   }
 
   Future<void> _downloadMeetingVideo(SavedMeeting meeting) async {
-    final path = meeting.videoPath;
-    if (path == null || !meeting.hasVideo) return;
     HapticFeedback.mediumImpact();
-    final saved = await saveVideoToGallery(path);
-    if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-        content: Text(saved ? 'Video saved to Gallery → Movies/Object Talk!' : 'Sharing saved video…'),
-      ));
+    // If an up-to-date MP4 already exists, save to Gallery & share immediately.
+    if (meeting.hasVideo) {
+      final path = meeting.videoPath!;
+      final saved = await saveVideoToGallery(path);
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text(saved ? 'Video saved to Gallery → Movies/Object Talk!' : 'Sharing saved video…'),
+        ));
+      }
+      await shareExistingVideo(path, meeting.title);
+      return;
     }
-    await shareExistingVideo(path, meeting.title);
+
+    // Otherwise render a fresh MP4 from the meeting's saved audio clips (includes
+    // all new banter turns added after reopening!).
+    final clips = await _meetingStore.loadClips(meeting.id);
+    if (clips.isEmpty) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Open this meeting and let them speak a line first to export a video.'),
+        ));
+      }
+      return;
+    }
+    final byId = {for (final o in _saved) o.id: o};
+    final matched = [
+      for (final id in meeting.participantIds)
+        if (byId[id] != null) byId[id]!,
+    ];
+    if (matched.length < 2) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+          content: Text('Some objects from this meeting were removed.'),
+        ));
+      }
+      return;
+    }
+    final hydrated = await Future.wait(matched.map(_store.hydrate));
+    if (!mounted) return;
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => const AlertDialog(
+        content: Row(
+          children: [
+            SizedBox.square(
+              dimension: 24,
+              child: CircularProgressIndicator(strokeWidth: 2.5, color: Palette.bone),
+            ),
+            SizedBox(width: 16),
+            Expanded(
+              child: Text('Exporting MP4 video to Gallery…', style: TextStyle(color: Palette.bone)),
+            ),
+          ],
+        ),
+      ),
+    );
+    ({String path, bool gallerySaved})? exported;
+    try {
+      exported = await exportGroupVideo(
+        personas: hydrated.map((p) => p.persona).toList(),
+        cutouts: hydrated.map((p) => p.cutout).toList(),
+        clips: clips,
+        vibeLabel: meeting.vibeLabel,
+      );
+      await _meetingStore.save(SavedMeeting(
+        id: meeting.id,
+        title: meeting.title,
+        vibeName: meeting.vibeName,
+        vibeLabel: meeting.vibeLabel,
+        participantIds: meeting.participantIds,
+        participantNames: meeting.participantNames,
+        turns: meeting.turns,
+        updatedAt: meeting.updatedAt,
+        videoPath: exported.path,
+        clipCount: clips.length,
+      ));
+      unawaited(_refreshSaved());
+    } catch (e) {
+      debugPrint('Export saved meeting video failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('Video export failed: $e')));
+      }
+    } finally {
+      if (mounted) Navigator.of(context, rootNavigator: true).pop();
+    }
+    if (!mounted || exported == null) return;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(
+        exported.gallerySaved
+            ? 'Video saved to Gallery → Movies/Object Talk!'
+            : 'Video exported (Gallery copy failed).',
+      ),
+    ));
+    await shareExistingVideo(exported.path, meeting.title);
   }
 
   Future<void> _deleteMeeting(SavedMeeting meeting) async {

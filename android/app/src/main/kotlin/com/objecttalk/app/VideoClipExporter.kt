@@ -39,15 +39,15 @@ import kotlin.math.sin
  * zero external native dependencies.
  */
 object VideoClipExporter {
-    // Full HD 9:16 vertical video (TikTok / Reels / WhatsApp Status standard).
-    // Logical drawing coordinates stay 720x1280 and scale 1.5x onto the 1080x1920
-    // surface so every font, gradient, border, and cutout renders at razor-sharp 1080p.
-    private const val WIDTH = 1080
-    private const val HEIGHT = 1920
+    // Crisp HD 9:16 vertical video (720x1280 @ 24fps, 4.5 Mbps H.264 + 192 kbps AAC).
+    // High bitrate eliminates dark-gradient banding & blurry text while staying
+    // fast and 100% compatible with mid-range MediaTek/Snapdragon hardware encoders.
+    private const val WIDTH = 720
+    private const val HEIGHT = 1280
     private const val LOGICAL_W = 720f
     private const val LOGICAL_H = 1280f
-    private const val FPS = 30
-    private const val VIDEO_BITRATE = 6_000_000
+    private const val FPS = 24
+    private const val VIDEO_BITRATE = 4_500_000
     private const val AUDIO_BITRATE = 192_000
     private const val TIMEOUT_US = 10_000L
 
