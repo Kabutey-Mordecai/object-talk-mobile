@@ -1,7 +1,10 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:path_provider/path_provider.dart';
+
+import '../video/video_exporter.dart';
 
 /// A single turn stored in a past Group Chat meeting transcript.
 class SavedMeetingTurn {
@@ -32,6 +35,7 @@ class SavedMeeting {
     required this.turns,
     required this.updatedAt,
     this.videoPath,
+    this.clipCount = 0,
   });
 
   final String id;
@@ -43,6 +47,7 @@ class SavedMeeting {
   final List<SavedMeetingTurn> turns;
   final DateTime updatedAt;
   final String? videoPath;
+  final int clipCount;
 
   bool get hasVideo => videoPath != null && videoPath!.isNotEmpty && File(videoPath!).existsSync();
 
@@ -56,6 +61,7 @@ class SavedMeeting {
         'turns': turns.map((t) => t.toJson()).toList(),
         'updatedAt': updatedAt.toIso8601String(),
         if (videoPath != null) 'videoPath': videoPath,
+        if (clipCount > 0) 'clipCount': clipCount,
       };
 
   factory SavedMeeting.fromJson(Map<String, dynamic> j) => SavedMeeting(
@@ -71,6 +77,7 @@ class SavedMeeting {
             .toList(),
         updatedAt: DateTime.tryParse((j['updatedAt'] as String?) ?? '') ?? DateTime.fromMillisecondsSinceEpoch(0),
         videoPath: j['videoPath'] as String?,
+        clipCount: (j['clipCount'] as num?)?.toInt() ?? 0,
       );
 }
 
@@ -113,8 +120,63 @@ class MeetingStore {
     return out;
   }
 
+  Future<void> saveClips(String meetingId, List<RecordedTurnClip> clips) async {
+    final clipsDir = Directory('${(await _root()).path}/${meetingId}_clips');
+    if (!await clipsDir.exists()) await clipsDir.create(recursive: true);
+    final manifest = <Map<String, dynamic>>[];
+    for (var i = 0; i < clips.length; i++) {
+      final c = clips[i];
+      final pcmFile = File('${clipsDir.path}/clip_$i.pcm');
+      if (!await pcmFile.exists() || await pcmFile.length() != c.pcm.lengthInBytes) {
+        await pcmFile.writeAsBytes(c.pcm, flush: true);
+      }
+      manifest.add({
+        'file': 'clip_$i.pcm',
+        'speakerIndex': c.speakerIndex,
+        'text': c.text,
+        'sampleRate': c.sampleRate,
+        'envelope': c.envelope,
+      });
+    }
+    await File('${clipsDir.path}/manifest.json').writeAsString(jsonEncode(manifest), flush: true);
+  }
+
+  Future<List<RecordedTurnClip>> loadClips(String meetingId) async {
+    final clipsDir = Directory('${(await _root()).path}/${meetingId}_clips');
+    final manifestFile = File('${clipsDir.path}/manifest.json');
+    if (!await manifestFile.exists()) return const [];
+    try {
+      final list = jsonDecode(await manifestFile.readAsString()) as List<dynamic>;
+      final out = <RecordedTurnClip>[];
+      for (final raw in list.whereType<Map<String, dynamic>>()) {
+        final name = raw['file'] as String?;
+        if (name == null || name.isEmpty) continue;
+        final pcmFile = File('${clipsDir.path}/$name');
+        if (!await pcmFile.exists()) continue;
+        final pcm = Uint8List.fromList(await pcmFile.readAsBytes());
+        final env = (raw['envelope'] as List<dynamic>? ?? const [])
+            .whereType<num>()
+            .map((e) => e.toDouble())
+            .toList();
+        out.add(RecordedTurnClip(
+          speakerIndex: (raw['speakerIndex'] as num?)?.toInt() ?? 0,
+          text: (raw['text'] as String?) ?? '',
+          pcm: pcm,
+          sampleRate: (raw['sampleRate'] as num?)?.toInt() ?? 24000,
+          envelope: env,
+        ));
+      }
+      return out;
+    } catch (_) {
+      return const [];
+    }
+  }
+
   Future<void> delete(String id) async {
-    final file = File('${(await _root()).path}/$id.json');
+    final dir = await _root();
+    final file = File('${dir.path}/$id.json');
     if (await file.exists()) await file.delete();
+    final clipsDir = Directory('${dir.path}/${id}_clips');
+    if (await clipsDir.exists()) await clipsDir.delete(recursive: true);
   }
 }

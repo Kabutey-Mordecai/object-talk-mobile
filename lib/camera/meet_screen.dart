@@ -104,6 +104,7 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
   final _rng = math.Random();
   late final String _meetingId = widget.initialMeeting?.id ?? MeetingStore.newId();
   String? _savedVideoPath;
+  Future<void> _saveQueue = Future<void>.value();
   bool _sfxMuted = false;
   bool _showReactions = false;
   bool _recordNextClip = true;
@@ -166,12 +167,14 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
       ));
       // Keep the entire banter session (up to 24 turns / ~2 minutes).
       if (_recordedClips.length > 24) _recordedClips.removeAt(0);
+      _persistMeeting(includeClips: true);
     };
     _savedVideoPath = widget.initialMeeting?.videoPath;
     if (widget.initialMeeting != null) {
       for (final t in widget.initialMeeting!.turns) {
         _turns.add(_GroupTurn(speakerIndex: t.speakerIndex, text: t.text));
       }
+      unawaited(_restoreSavedClips());
     }
     _chats = [
       for (var i = 0; i < _count; i++)
@@ -523,25 +526,51 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
     }
   }
 
-  void _persistMeeting() {
+  Future<void> _restoreSavedClips() async {
+    final loaded = await _meetingStore.loadClips(_meetingId);
+    if (!mounted || _disposed || loaded.isEmpty) return;
+    setState(() {
+      _recordedClips
+        ..clear()
+        ..addAll(loaded);
+    });
+  }
+
+  void _persistMeeting({bool includeClips = false}) {
     final completed = _turns
-        .where((t) => !t.streaming && t.text.trim().isNotEmpty)
+        .where((t) => t.text.trim().isNotEmpty)
         .map((t) => SavedMeetingTurn(speakerIndex: t.speakerIndex, text: t.text))
         .toList();
     if (completed.isEmpty) return;
-    unawaited(
-      _meetingStore.save(SavedMeeting(
-        id: _meetingId,
-        title: _roomTitle,
-        vibeName: widget.vibe.name,
-        vibeLabel: widget.vibe.label,
-        participantIds: widget.participants.map((p) => p.id).toList(),
-        participantNames: _personas.map((p) => p.characterName).toList(),
-        turns: completed,
-        updatedAt: DateTime.now(),
-        videoPath: _savedVideoPath,
-      )),
+    final clipsSnapshot = includeClips ? List<RecordedTurnClip>.of(_recordedClips) : null;
+    final meeting = SavedMeeting(
+      id: _meetingId,
+      title: _roomTitle,
+      vibeName: widget.vibe.name,
+      vibeLabel: widget.vibe.label,
+      participantIds: widget.participants.map((p) => p.id).toList(),
+      participantNames: _personas.map((p) => p.characterName).toList(),
+      turns: completed,
+      updatedAt: DateTime.now(),
+      videoPath: _savedVideoPath,
+      clipCount: _recordedClips.length,
     );
+    _saveQueue = _saveQueue.then((_) async {
+      try {
+        await _meetingStore.save(meeting);
+        if (clipsSnapshot != null && clipsSnapshot.isNotEmpty) {
+          await _meetingStore.saveClips(_meetingId, clipsSnapshot);
+        }
+      } catch (e) {
+        debugPrint('Failed to persist meeting: $e');
+      }
+    });
+  }
+
+  Future<void> _leaveMeeting() async {
+    _persistMeeting(includeClips: _recordedClips.isNotEmpty);
+    await _saveQueue;
+    if (mounted) Navigator.pop(context);
   }
 
   void _speakAs(int speakerIdx, String text, {required bool triggerNext}) {
@@ -593,6 +622,7 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
       _turns.add(_GroupTurn(speakerIndex: -1, text: '👑 You crowned $winner as House MVP!'));
       _pendingNudge = 'The human just crowned $winner as the 👑 MVP of the entire house! React immediately!';
     });
+    _persistMeeting();
     if (!_generating) unawaited(_runNextTurn());
   }
 
@@ -632,6 +662,7 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
         _turns.add(_GroupTurn(speakerIndex: -1, text: twist.banner));
         _pendingNudge = twist.prompt;
       });
+      _persistMeeting();
       if (!_generating) unawaited(_runNextTurn());
       return;
     }
@@ -843,6 +874,7 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
       _turns.add(_GroupTurn(speakerIndex: -1, text: text));
       _pendingNudge = text;
     });
+    _persistMeeting();
     if (!_generating) unawaited(_runNextTurn());
   }
 
@@ -1464,10 +1496,21 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
   @override
   Widget build(BuildContext context) {
     final still = MediaQuery.disableAnimationsOf(context);
-    return Scaffold(
-      backgroundColor: Palette.ink,
-      appBar: AppBar(
-        titleSpacing: 0,
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        unawaited(_leaveMeeting());
+      },
+      child: Scaffold(
+        backgroundColor: Palette.ink,
+        appBar: AppBar(
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back_rounded),
+            tooltip: 'Back',
+            onPressed: _leaveMeeting,
+          ),
+          titleSpacing: 0,
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
@@ -1565,6 +1608,7 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
             ],
           ),
         ),
+      ),
       ),
     );
   }

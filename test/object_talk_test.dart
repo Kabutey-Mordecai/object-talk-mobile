@@ -563,11 +563,25 @@ void main() {
       videoPath: '/tmp/test.mp4',
     );
     await store.save(meeting);
+    await store.saveClips('meet_1', [
+      RecordedTurnClip(
+        speakerIndex: 0,
+        text: 'Tweaa!',
+        pcm: Uint8List.fromList([1, 2, 3, 4, 5, 6]),
+        sampleRate: 16000,
+        envelope: const [0.3, 0.9],
+      ),
+    ]);
     final loaded = await store.loadAll();
     expect(loaded, hasLength(1));
     expect(loaded.single.title, 'Kofi & Ama');
     expect(loaded.single.videoPath, '/tmp/test.mp4');
+    final clips = await store.loadClips('meet_1');
+    expect(clips, hasLength(1));
+    expect(clips.single.text, 'Tweaa!');
+    expect(clips.single.pcm, [1, 2, 3, 4, 5, 6]);
     await store.delete('meet_1');
     expect(await store.loadAll(), isEmpty);
+    expect(await store.loadClips('meet_1'), isEmpty);
   });
 }

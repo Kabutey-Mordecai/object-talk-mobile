@@ -518,7 +518,9 @@ class _ReadyHomeState extends State<ReadyHome> {
                                   ),
                                 ),
                                 Text(
-                                  '${m.turns.length} line${m.turns.length == 1 ? '' : 's'} · ${_formatAge(m.updatedAt)}',
+                                  '${m.turns.length} line${m.turns.length == 1 ? '' : 's'}'
+                                  '${m.clipCount > 0 ? ' · ${m.clipCount} audio' : ''}'
+                                  ' · ${_formatAge(m.updatedAt)}',
                                   style: const TextStyle(fontSize: 12, color: Palette.muted),
                                 ),
                               ],

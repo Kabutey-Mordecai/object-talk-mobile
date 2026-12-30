@@ -275,6 +275,23 @@ class PersonaChat {
   /// backup models in [chatModels] if the active model hits a rate limit or
   /// overload before emitting any text.
   Stream<String> reply(String message) async* {
+    // If another chat session already failed over to a faster working model
+    // (e.g. when gemini-3.8-flash is overloaded), adopt it immediately instead
+    // of waiting for another timeout.
+    final active = _activeChatBackend();
+    if (active != null && active.$2 != _modelName) {
+      _aiInstance = active.$1;
+      _modelName = active.$2;
+      _session = _createSession(
+        _persona,
+        ai: _aiInstance,
+        modelName: _modelName,
+        photo: _photo,
+        mimeType: _mimeType,
+        extraSystemContext: _extraSystemContext,
+        priorTurns: _priorTurns(),
+      );
+    }
     final tried = <String>{};
     while (true) {
       tried.add(_modelName);
