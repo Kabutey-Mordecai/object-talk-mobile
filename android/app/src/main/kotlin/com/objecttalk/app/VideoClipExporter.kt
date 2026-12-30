@@ -79,12 +79,15 @@ object VideoClipExporter {
         sampleRate: Int,
         vibeLabel: String,
         mvpIndex: Int?,
+        onProgress: ((Double, String) -> Unit)? = null,
+        isCancelled: (() -> Boolean)? = null,
     ): ExportResult {
         val totalDurationMs = segments.maxOfOrNull { it.startMs + it.durationMs }?.coerceAtLeast(1000) ?: 1000
         val totalFrames = max(1, (totalDurationMs * FPS) / 1000)
         val videosDir = File(context.filesDir, "saved_videos").apply { if (!exists()) mkdirs() }
         val fileName = "ObjectTalk_${System.currentTimeMillis()}.mp4"
         val outFile = File(videosDir, fileName)
+        onProgress?.invoke(0.02, "Preparing ${segments.size} clips (${totalDurationMs / 1000}s)…")
 
         val bitmaps = participants.map { p ->
             if (p.pngBytes.isNotEmpty()) {
@@ -117,24 +120,33 @@ object VideoClipExporter {
                 vibeLabel = vibeLabel,
                 mvpIndex = mvpIndex,
                 totalFrames = totalFrames,
+                onFrameProgress = { done, total ->
+                    val frac = 0.05 + 0.75 * (done.toDouble() / max(1, total).toDouble())
+                    onProgress?.invoke(frac, "Rendering video (${(done * 100) / max(1, total)}%)…")
+                },
+                isCancelled = isCancelled,
             )
         } finally {
             for (b in bitmaps) {
                 if (b != null && !b.isRecycled) b.recycle()
             }
         }
+        if (isCancelled?.invoke() == true) throw IllegalStateException("Export cancelled")
         if (videoPackets.isEmpty()) {
             throw IllegalStateException("Video encoder produced 0 frames")
         }
 
         // 2. Encode all AAC audio packets
+        onProgress?.invoke(0.82, "Encoding audio…")
         val (audioFormat, audioPackets) = encodeAudio(pcmBytes, sampleRate)
+        if (isCancelled?.invoke() == true) throw IllegalStateException("Export cancelled")
         if (audioPackets.isEmpty()) {
             throw IllegalStateException("Audio encoder produced 0 packets")
         }
 
         // 3. Interleave video & audio tracks by timestamp into MP4 so WhatsApp,
         // TikTok, Instagram, and Android Gallery play and seek cleanly.
+        onProgress?.invoke(0.90, "Building MP4 file…")
         val muxer = MediaMuxer(outFile.absolutePath, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         try {
             val vTrack = muxer.addTrack(videoFormat)
@@ -162,7 +174,9 @@ object VideoClipExporter {
         }
         // Also copy straight into the phone's Gallery (Movies/Object Talk) so the
         // user can always find & upload it from Photos / Gallery / TikTok / WhatsApp.
+        onProgress?.invoke(0.96, "Saving to Gallery…")
         val gallerySaved = saveToGallery(context, outFile, fileName)
+        onProgress?.invoke(1.0, "Done!")
         Log.i("VideoClipExporter", "Exported ${outFile.length()} bytes (${videoPackets.size}v/${audioPackets.size}a), gallerySaved=$gallerySaved")
         return ExportResult(path = outFile.absolutePath, gallerySaved = gallerySaved)
     }
@@ -209,6 +223,8 @@ object VideoClipExporter {
         vibeLabel: String,
         mvpIndex: Int?,
         totalFrames: Int,
+        onFrameProgress: ((Int, Int) -> Unit)? = null,
+        isCancelled: (() -> Boolean)? = null,
     ): Pair<MediaFormat, List<EncodedPacket>> {
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, WIDTH, HEIGHT).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
@@ -281,7 +297,9 @@ object VideoClipExporter {
         var useHardwareCanvas = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
         val totalDurMs = max(1000, (totalFrames * 1000) / FPS)
         try {
+            val reportStep = max(1, totalFrames / 40)
             for (frameIdx in 0 until totalFrames) {
+                if (isCancelled?.invoke() == true) break
                 val timeMs = (frameIdx * 1000) / FPS
                 val segIdx = segments.indexOfLast { timeMs >= it.startMs }.coerceAtLeast(0)
                 val seg = segments[segIdx]
@@ -311,8 +329,13 @@ object VideoClipExporter {
                     surface.unlockCanvasAndPost(canvas)
                 }
                 drain(false)
+                if (frameIdx % reportStep == 0 || frameIdx == totalFrames - 1) {
+                    onFrameProgress?.invoke(frameIdx + 1, totalFrames)
+                }
             }
-            drain(true)
+            if (isCancelled?.invoke() != true) {
+                drain(true)
+            }
         } finally {
             encoder.stop()
             encoder.release()

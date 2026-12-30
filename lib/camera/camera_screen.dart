@@ -416,24 +416,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     }
     final hydrated = await Future.wait(matched.map(_store.hydrate));
     if (!mounted) return;
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const AlertDialog(
-        content: Row(
-          children: [
-            SizedBox.square(
-              dimension: 24,
-              child: CircularProgressIndicator(strokeWidth: 2.5, color: Palette.bone),
-            ),
-            SizedBox(width: 16),
-            Expanded(
-              child: Text('Exporting MP4 video to Gallery…', style: TextStyle(color: Palette.bone)),
-            ),
-          ],
-        ),
-      ),
-    );
+    showVideoExportDialog(context);
     ({String path, bool gallerySaved})? exported;
     try {
       exported = await exportGroupVideo(

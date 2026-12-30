@@ -799,25 +799,7 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
     _pauseForInterruption();
     await _voice.stop();
     if (!mounted) return;
-    showDialog<void>(
-      context: context,
-      barrierDismissible: false,
-      builder: (_) => const AlertDialog(
-        backgroundColor: Palette.inkRaised,
-        content: Row(
-          children: [
-            SizedBox.square(
-              dimension: 24,
-              child: CircularProgressIndicator(strokeWidth: 2.5, color: Palette.bone),
-            ),
-            SizedBox(width: 16),
-            Expanded(
-              child: Text('Saving 9:16 video to Gallery…', style: TextStyle(color: Palette.bone)),
-            ),
-          ],
-        ),
-      ),
-    );
+    showVideoExportDialog(context);
     ({String path, bool gallerySaved})? exported;
     try {
       exported = await exportGroupVideo(

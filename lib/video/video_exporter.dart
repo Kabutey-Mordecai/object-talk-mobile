@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 
+import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:share_plus/share_plus.dart';
 
@@ -8,6 +9,95 @@ import '../ui/theme.dart';
 import '../vision/cutout.dart';
 
 const _videoChannel = MethodChannel('object_talk/video');
+
+/// Live export progress updated from Android's `VideoClipExporter`.
+final videoExportProgress = ValueNotifier<({double progress, String stage})>(
+  (progress: 0, stage: 'Preparing video…'),
+);
+
+bool _videoHandlerBound = false;
+
+void _ensureVideoHandler() {
+  if (_videoHandlerBound) return;
+  _videoHandlerBound = true;
+  _videoChannel.setMethodCallHandler((call) async {
+    if (call.method == 'exportProgress' && call.arguments is Map) {
+      final map = call.arguments as Map;
+      final p = ((map['progress'] as num?)?.toDouble() ?? 0).clamp(0.0, 1.0);
+      final stage = (map['stage'] as String?) ?? 'Exporting video…';
+      videoExportProgress.value = (progress: p, stage: stage);
+    }
+  });
+}
+
+/// Signals Android's native `VideoClipExporter` to cancel the current export.
+Future<void> cancelVideoExport() async {
+  try {
+    await _videoChannel.invokeMethod<void>('cancelExport');
+  } catch (_) {}
+}
+
+/// Displays a live Material 3 export progress dialog with percentage, stage,
+/// and a Cancel button so the user always sees real progress.
+void showVideoExportDialog(BuildContext context) {
+  videoExportProgress.value = (progress: 0.0, stage: 'Stitching audio clips…');
+  showDialog<void>(
+    context: context,
+    barrierDismissible: false,
+    builder: (_) => AlertDialog(
+      title: const Text('Exporting MP4 Video', style: TextStyle(fontFamily: voiceFont, fontSize: 22)),
+      content: ValueListenableBuilder<({double progress, String stage})>(
+        valueListenable: videoExportProgress,
+        builder: (_, state, _) {
+          final pct = (state.progress * 100).round().clamp(0, 100);
+          return Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: LinearProgressIndicator(
+                  value: state.progress > 0 ? state.progress : null,
+                  minHeight: 8,
+                  backgroundColor: Palette.surfaceHigh,
+                  color: Palette.bone,
+                ),
+              ),
+              const SizedBox(height: 12),
+              Row(
+                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                children: [
+                  Expanded(
+                    child: Text(
+                      state.stage,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13, color: Palette.muted),
+                    ),
+                  ),
+                  const SizedBox(width: 8),
+                  Text(
+                    '$pct%',
+                    style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w700, color: Palette.bone),
+                  ),
+                ],
+              ),
+            ],
+          );
+        },
+      ),
+      actions: [
+        TextButton(
+          onPressed: () {
+            videoExportProgress.value = (progress: videoExportProgress.value.progress, stage: 'Cancelling…');
+            cancelVideoExport();
+          },
+          child: const Text('Cancel', style: TextStyle(color: Palette.warn)),
+        ),
+      ],
+    ),
+  );
+}
 
 /// A captured spoken turn (raw 16-bit mono PCM + loudness envelope) ready to
 /// be stitched into a shareable 9:16 MP4 highlight clip.
@@ -114,6 +204,8 @@ Future<({String path, bool gallerySaved})> exportGroupVideo({
   required String vibeLabel,
   int? mvpIndex,
 }) async {
+  _ensureVideoHandler();
+  videoExportProgress.value = (progress: 0.02, stage: 'Preparing ${clips.length} audio clips…');
   const sampleRate = 44100;
   final stitched = stitchClips(clips, targetSampleRate: sampleRate);
   if (stitched.segments.isEmpty || stitched.pcm.isEmpty) {

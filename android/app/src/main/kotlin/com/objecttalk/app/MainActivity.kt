@@ -149,8 +149,13 @@ class MainActivity : FlutterActivity() {
             }
         }
 
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "object_talk/video")
-            .setMethodCallHandler { call, result ->
+        val videoExportCancelled = java.util.concurrent.atomic.AtomicBoolean(false)
+        val videoChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "object_talk/video")
+        videoChannel.setMethodCallHandler { call, result ->
+                if (call.method == "cancelExport") {
+                    videoExportCancelled.set(true)
+                    return@setMethodCallHandler result.success(true)
+                }
                 if (call.method == "saveToGallery") {
                     val path = call.argument<String>("path").orEmpty()
                     if (path.isBlank()) return@setMethodCallHandler result.success(false)
@@ -162,6 +167,7 @@ class MainActivity : FlutterActivity() {
                     return@setMethodCallHandler
                 }
                 if (call.method != "exportClip") return@setMethodCallHandler result.notImplemented()
+                videoExportCancelled.set(false)
                 val rawParticipants = call.argument<List<Map<String, Any?>>>("participants").orEmpty()
                 val rawSegments = call.argument<List<Map<String, Any?>>>("segments").orEmpty()
                 val pcmBytes = call.argument<ByteArray>("pcm")
@@ -199,6 +205,15 @@ class MainActivity : FlutterActivity() {
                             sampleRate = sampleRate,
                             vibeLabel = vibeLabel,
                             mvpIndex = mvpIndex,
+                            onProgress = { progress, stage ->
+                                mainHandler.post {
+                                    videoChannel.invokeMethod(
+                                        "exportProgress",
+                                        mapOf("progress" to progress, "stage" to stage),
+                                    )
+                                }
+                            },
+                            isCancelled = { videoExportCancelled.get() },
                         )
                         mainHandler.post {
                             result.success(
