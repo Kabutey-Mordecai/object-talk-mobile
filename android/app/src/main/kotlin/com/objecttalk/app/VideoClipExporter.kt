@@ -87,7 +87,24 @@ object VideoClipExporter {
         val outFile = File(videosDir, fileName)
 
         val bitmaps = participants.map { p ->
-            if (p.pngBytes.isNotEmpty()) BitmapFactory.decodeByteArray(p.pngBytes, 0, p.pngBytes.size) else null
+            if (p.pngBytes.isNotEmpty()) {
+                val raw = BitmapFactory.decodeByteArray(p.pngBytes, 0, p.pngBytes.size)
+                if (raw != null && (raw.width > 360 || raw.height > 360)) {
+                    val scale = 360f / max(raw.width, raw.height).toFloat()
+                    val scaled = Bitmap.createScaledBitmap(
+                        raw,
+                        max(1, (raw.width * scale).toInt()),
+                        max(1, (raw.height * scale).toInt()),
+                        true,
+                    )
+                    if (scaled !== raw) raw.recycle()
+                    scaled
+                } else {
+                    raw
+                }
+            } else {
+                null
+            }
         }
 
         // 1. Encode all H.264 video packets into memory buffers so both video
@@ -214,9 +231,10 @@ object VideoClipExporter {
 
         fun drain(endOfStream: Boolean) {
             if (endOfStream) encoder.signalEndOfInputStream()
+            val waitUs = if (endOfStream) TIMEOUT_US else 0L
             var eosRetries = 0
             while (true) {
-                val outIdx = encoder.dequeueOutputBuffer(info, TIMEOUT_US)
+                val outIdx = encoder.dequeueOutputBuffer(info, waitUs)
                 when {
                     outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
                         if (!endOfStream || ++eosRetries > 200) return
@@ -244,19 +262,48 @@ object VideoClipExporter {
             }
         }
 
+        val captionTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
+            color = Color.parseColor("#F2EDE6")
+            textSize = 36f
+            typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
+        }
+        val captionWidth = (LOGICAL_W - 72f - 56f).toInt().coerceAtLeast(100)
+        val cachedLayouts = HashMap<Int, StaticLayout>(segments.size)
+        for (idx in segments.indices) {
+            val txt = segments[idx].text
+            cachedLayouts[idx] = StaticLayout.Builder.obtain(txt, 0, txt.length, captionTextPaint, captionWidth)
+                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+                .setLineSpacing(8f, 1.0f)
+                .setMaxLines(6)
+                .build()
+        }
+
+        var useHardwareCanvas = Build.VERSION.SDK_INT >= Build.VERSION_CODES.M
+        val totalDurMs = max(1000, (totalFrames * 1000) / FPS)
         try {
             for (frameIdx in 0 until totalFrames) {
                 val timeMs = (frameIdx * 1000) / FPS
-                val seg = segments.lastOrNull { timeMs >= it.startMs } ?: segments.first()
-                val canvas = surface.lockCanvas(null)
+                val segIdx = segments.indexOfLast { timeMs >= it.startMs }.coerceAtLeast(0)
+                val seg = segments[segIdx]
+                val canvas = if (useHardwareCanvas) {
+                    try {
+                        surface.lockHardwareCanvas()
+                    } catch (_: Throwable) {
+                        useHardwareCanvas = false
+                        surface.lockCanvas(null)
+                    }
+                } else {
+                    surface.lockCanvas(null)
+                }
                 try {
                     drawFrame(
                         canvas = canvas,
                         participants = participants,
                         bitmaps = bitmaps,
                         activeSegment = seg,
+                        captionLayout = cachedLayouts[segIdx]!!,
                         timeMs = timeMs,
-                        totalDurationMs = max(1000, (totalFrames * 1000) / FPS),
+                        totalDurationMs = totalDurMs,
                         vibeLabel = vibeLabel,
                         mvpIndex = mvpIndex,
                     )
@@ -364,6 +411,7 @@ object VideoClipExporter {
         participants: List<ParticipantInput>,
         bitmaps: List<Bitmap?>,
         activeSegment: SegmentInput,
+        captionLayout: StaticLayout,
         timeMs: Int,
         totalDurationMs: Int,
         vibeLabel: String,
@@ -612,26 +660,9 @@ object VideoClipExporter {
         }
         canvas.drawText("$crownPrefix$speakerName", cardRect.left + 28f, cardRect.top + 48f, speakerPaint)
 
-        val textPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = bone
-            textSize = 36f
-            typeface = Typeface.create(Typeface.SERIF, Typeface.NORMAL)
-        }
-        val textWidth = (cardRect.width() - 56f).toInt().coerceAtLeast(100)
-        val layout = StaticLayout.Builder.obtain(
-            activeSegment.text,
-            0,
-            activeSegment.text.length,
-            textPaint,
-            textWidth,
-        )
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-            .setLineSpacing(8f, 1.0f)
-            .setMaxLines(6)
-            .build()
         canvas.save()
         canvas.translate(cardRect.left + 28f, cardRect.top + 68f)
-        layout.draw(canvas)
+        captionLayout.draw(canvas)
         canvas.restore()
 
         // Smooth video progress bar at the bottom edge of the caption card
