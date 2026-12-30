@@ -461,16 +461,6 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
     return others[_rng.nextInt(others.length)];
   }
 
-  void _maybePlayAutoSfx(String spoken) {
-    final lower = spoken.toLowerCase();
-    if (lower.contains('tweaa') || lower.contains('azaa') || lower.contains('capping')) {
-      unawaited(_sfx.play(SfxType.fire));
-    } else if (lower.contains('hahaha') || lower.contains('hehehe')) {
-      unawaited(_sfx.play(SfxType.pop));
-    } else if (lower.contains('ei!') || lower.contains('ah?!') || lower.contains('shock')) {
-      unawaited(_sfx.play(SfxType.gasp));
-    }
-  }
   void _startPrefetch(int nextIdx) {
     if (_disposed || !_autoPlay || _autoTurnsSinceHuman >= _maxAutoTurns) return;
     final gen = ++_prefetchGen;
@@ -539,7 +529,6 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
             _autoTurnsSinceHuman++;
           });
           _persistMeeting();
-          _maybePlayAutoSfx(spoken);
           _speakAs(speakerIdx, spoken, triggerNext: true);
           // Pre-fetch the next speaker's Gemini text while this speaker talks!
           _startPrefetch(nextIdx);
