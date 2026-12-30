@@ -13,7 +13,7 @@ import 'persona.dart';
 /// the richest, wittiest character personas (matching the original codelab),
 /// with `gemini-3.5-flash-lite` as a fallback if 3.8 hits free-tier rate limits.
 @visibleForTesting
-const chatModels = ['gemini-3.8-flash', 'gemini-3.5-flash-lite'];
+const chatModels = ['gemini-3.5-flash-lite', 'gemini-3.8-flash'];
 
 /// TTS models in order of preference. 3.1 first because it accepts a spoken-style
 /// direction prefix (so character accents and tone come through without being
@@ -45,8 +45,8 @@ String? get ttsModel => _tts?.$2;
 /// session automatically recovers once a transient free-tier rate limit clears.
 (FirebaseAI, String, DateTime?)? _chatBackend;
 final _exhaustedChatModels = <String>{};
-const _fallbackTtl = Duration(minutes: 2);
-const _identifyTimeout = Duration(seconds: 22);
+const _fallbackTtl = Duration(minutes: 5);
+const _identifyTimeout = Duration(seconds: 16);
 
 (FirebaseAI, String)? _activeChatBackend() {
   final cached = _chatBackend;
@@ -86,7 +86,7 @@ ThinkingConfig? _thinkingFor(String modelName) {
 }
 
 /// A reply that goes quiet this long is treated as dropped, not left spinning.
-const _replyStall = Duration(seconds: 25);
+const _replyStall = Duration(seconds: 10);
 
 /// Identify the object in [image] and cast its character.
 /// Throws [NotIdentifiedException] or [PersonaFormatException].

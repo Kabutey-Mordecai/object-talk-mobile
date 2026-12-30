@@ -14,9 +14,9 @@ import '../ai/persona.dart';
 class YarnTts {
   static const _apiKey = String.fromEnvironment('YARNGPT_API_KEY');
   static final _ttsEndpoint = Uri.parse('https://api.yarngpt.ai/api/v1/tts');
-  static const _requestTimeout = Duration(seconds: 10);
-  static const _pollInterval = Duration(milliseconds: 400);
-  static const _maxPollTime = Duration(seconds: 15);
+  static const _requestTimeout = Duration(seconds: 8);
+  static const _pollInterval = Duration(milliseconds: 250);
+  static const _maxPollTime = Duration(seconds: 10);
 
   static int _reqSeq = 0;
   static bool _creditsExhausted = false;
