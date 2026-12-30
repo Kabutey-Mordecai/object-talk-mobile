@@ -125,6 +125,7 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
   int? _forcedNextSpeaker;
   int? _mvpIndex;
   int _autoTurnsSinceHuman = 0;
+  int _consecutiveFailures = 0;
   int _lastTwistIndex = -1;
   bool _generating = false;
   bool _autoPlay = true;
@@ -496,20 +497,18 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
       }
     } catch (e) {
       debugPrint('Group turn failed: $e');
-      if (mounted && turn.text.isEmpty) {
-        setState(() => turn.text = 'Hold on, I lost my train of thought.');
-      }
     } finally {
       if (!_disposed && mounted) {
         final spoken = raw.toString().trim();
         final nextIdx = _pickNextSpeaker(speakerIdx, spoken);
-        setState(() {
-          turn.streaming = false;
-          _generating = false;
-          _nextSpeaker = nextIdx;
-          _autoTurnsSinceHuman++;
-        });
         if (spoken.isNotEmpty) {
+          _consecutiveFailures = 0;
+          setState(() {
+            turn.streaming = false;
+            _generating = false;
+            _nextSpeaker = nextIdx;
+            _autoTurnsSinceHuman++;
+          });
           _persistMeeting();
           _maybePlayAutoSfx(spoken);
           _speakAs(speakerIdx, spoken, triggerNext: true);
@@ -521,6 +520,33 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
               unawaited(_runNextTurn());
             }
           });
+        } else {
+          _consecutiveFailures++;
+          if (_consecutiveFailures < 3 && _autoPlay) {
+            // Silently drop the blank bubble and pass the mic to the next
+            // object after a short beat so the banter never freezes!
+            setState(() {
+              _turns.remove(turn);
+              _generating = false;
+              _nextSpeaker = nextIdx;
+            });
+            Future<void>.delayed(const Duration(milliseconds: 1400), () {
+              if (!_disposed && mounted && _autoPlay && !_generating && !_voice.isBusy) {
+                unawaited(_runNextTurn());
+              }
+            });
+          } else {
+            // Offline or sustained API outage: pause cleanly so Play button
+            // matches actual state instead of looking stuck.
+            setState(() {
+              turn.streaming = false;
+              turn.text = 'Connection hiccup — tap Play to continue.';
+              _generating = false;
+              _nextSpeaker = nextIdx;
+              _autoPlay = false;
+            });
+            _syncPlaybackNotification(subtitle: 'Paused · Connection hiccup');
+          }
         }
       }
     }
@@ -917,6 +943,7 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
       _autoPlay = !_autoPlay;
       if (_autoPlay) {
         _autoTurnsSinceHuman = 0;
+        _consecutiveFailures = 0;
         _autoPausedByLimit = false;
       }
     });
