@@ -462,6 +462,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
               onOpenMeeting: _openSavedMeeting,
               onDownloadMeetingVideo: _downloadMeetingVideo,
               onDeleteMeeting: _deleteMeeting,
+              onSignOut: _signOut,
             )
           else if (_phase == _Phase.live)
             ARView(
@@ -499,24 +500,25 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
               ),
             ),
           ],
-          SafeArea(
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  if (_phase == _Phase.talking) ...[
-                    _ChromeButton(label: 'Scan again', onTap: _newScan),
-                    const SizedBox(width: 8),
-                    _ChromeButton(label: 'Saved', icon: Icons.collections_bookmark_rounded, onTap: _goHome),
-                  ] else if (_phase == _Phase.live && _saved.isNotEmpty)
-                    _ChromeButton(label: 'Saved', icon: Icons.collections_bookmark_rounded, onTap: _goHome),
-                  const Spacer(),
-                  _AccountButton(onSignOut: _signOut),
-                ],
+          if (_phase != _Phase.ready)
+            SafeArea(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (_phase == _Phase.talking) ...[
+                      _ChromeButton(label: 'Scan again', onTap: _newScan),
+                      const SizedBox(width: 8),
+                      _ChromeButton(label: 'Home', icon: Icons.home_rounded, onTap: _goHome),
+                    ] else if (_phase == _Phase.live)
+                      _ChromeButton(label: 'Home', icon: Icons.home_rounded, onTap: _goHome),
+                    const Spacer(),
+                    _AccountButton(onSignOut: _signOut),
+                  ],
+                ),
               ),
             ),
-          ),
           if (conversation != null)
             ConversationPanel(
               conversation: conversation,

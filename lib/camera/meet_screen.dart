@@ -105,6 +105,7 @@ class _MeetScreenState extends State<MeetScreen> with SingleTickerProviderStateM
   late final String _meetingId = widget.initialMeeting?.id ?? MeetingStore.newId();
   String? _savedVideoPath;
   bool _sfxMuted = false;
+  bool _showReactions = false;
   bool _recordNextClip = true;
   int _lastSpokenIdx = 0;
   String _lastSpokenText = '';
@@ -898,36 +899,330 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
     return '${_personas[0].characterName}, ${_personas[1].characterName} +${_count - 2}';
   }
 
-  Widget _buildStage(bool still, double stageHeight, double stageWidth) {
+  void _openLanguageSheet() {
+    HapticFeedback.selectionClick();
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                'Room Language',
+                style: TextStyle(fontFamily: voiceFont, fontSize: 24, color: Palette.bone),
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                'Switch every object in this room to the same language.',
+                style: TextStyle(fontSize: 13, color: Palette.muted),
+              ),
+              const SizedBox(height: 12),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 340),
+                child: ListView.separated(
+                  shrinkWrap: true,
+                  itemCount: SpeakStyle.values.length,
+                  separatorBuilder: (_, _) => const SizedBox(height: 6),
+                  itemBuilder: (_, i) {
+                    final style = SpeakStyle.values[i];
+                    final selected = _sharedStyle == style;
+                    return ListTile(
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                        side: BorderSide(color: selected ? Palette.bone.withValues(alpha: 0.5) : Palette.inkLine),
+                      ),
+                      tileColor: selected ? Palette.surfaceHigh : Palette.inkRaised,
+                      title: Text(
+                        style.label,
+                        style: TextStyle(
+                          color: Palette.bone,
+                          fontWeight: selected ? FontWeight.w600 : FontWeight.normal,
+                        ),
+                      ),
+                      trailing: selected ? const Icon(Icons.check_rounded, color: Palette.bone) : null,
+                      onTap: () {
+                        Navigator.pop(sheetCtx);
+                        _setAllLanguage(style);
+                      },
+                    );
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openTopicsSheet() {
+    HapticFeedback.selectionClick();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetCtx) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheetCtx).bottom),
+        child: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(20, 0, 20, 20),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text(
+                  'Toss a Topic',
+                  style: TextStyle(fontFamily: voiceFont, fontSize: 24, color: Palette.bone),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  'Pick a party prompt or type your own twist for the room.',
+                  style: TextStyle(fontSize: 13, color: Palette.muted),
+                ),
+                const SizedBox(height: 14),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final mode in _partyModes)
+                      ActionChip(
+                        backgroundColor: Palette.inkRaised,
+                        side: const BorderSide(color: Palette.inkLine),
+                        label: Text(mode.label, style: const TextStyle(fontSize: 13, color: Palette.bone)),
+                        onPressed: () {
+                          Navigator.pop(sheetCtx);
+                          _triggerPartyMode(mode);
+                        },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                Row(
+                  children: [
+                    Expanded(
+                      child: TextField(
+                        controller: _nudgeController,
+                        autofocus: false,
+                        textInputAction: TextInputAction.send,
+                        onSubmitted: (_) {
+                          Navigator.pop(sheetCtx);
+                          _sendNudge();
+                        },
+                        style: const TextStyle(fontSize: 15, color: Palette.bone),
+                        decoration: InputDecoration(
+                          filled: true,
+                          fillColor: Palette.inkRaised,
+                          hintText: 'Ask them anything…',
+                          hintStyle: const TextStyle(color: Palette.muted),
+                          contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            borderSide: const BorderSide(color: Palette.inkLine),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            borderSide: const BorderSide(color: Palette.inkLine),
+                          ),
+                          focusedBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(16),
+                            borderSide: const BorderSide(color: Palette.bone),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 10),
+                    FilledButton(
+                      style: FilledButton.styleFrom(
+                        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                      ),
+                      onPressed: () {
+                        Navigator.pop(sheetCtx);
+                        _sendNudge();
+                      },
+                      child: const Icon(Icons.arrow_upward_rounded, size: 20),
+                    ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  void _openTranscriptSheet() {
+    HapticFeedback.selectionClick();
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      builder: (sheetCtx) => DraggableScrollableSheet(
+        expand: false,
+        initialChildSize: 0.65,
+        minChildSize: 0.4,
+        maxChildSize: 0.9,
+        builder: (_, scrollController) => Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 10),
+              child: Row(
+                children: [
+                  const Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Transcript',
+                          style: TextStyle(fontFamily: voiceFont, fontSize: 24, color: Palette.bone),
+                        ),
+                        Text(
+                          'Tap any line to replay · Hold to share quote card',
+                          style: TextStyle(fontSize: 12, color: Palette.muted),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Text(
+                    '${_turns.length} lines',
+                    style: const TextStyle(fontSize: 12, color: Palette.muted),
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: Palette.inkLine),
+            Expanded(
+              child: _turns.isEmpty
+                  ? const Center(
+                      child: Text('Conversation is starting…', style: TextStyle(color: Palette.muted)),
+                    )
+                  : ListView.builder(
+                      controller: scrollController,
+                      reverse: true,
+                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 24),
+                      itemCount: _turns.length,
+                      itemBuilder: (_, i) {
+                        final turn = _turns[_turns.length - 1 - i];
+                        if (turn.speakerIndex == -1) {
+                          return Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 6),
+                            child: Center(
+                              child: Container(
+                                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                                decoration: BoxDecoration(
+                                  color: Palette.surfaceHigh,
+                                  borderRadius: BorderRadius.circular(14),
+                                ),
+                                child: Text(
+                                  turn.text,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(fontSize: 13, color: Palette.bone),
+                                ),
+                              ),
+                            ),
+                          );
+                        }
+                        final p = _personas[turn.speakerIndex];
+                        final accent = Palette.accent(p.category);
+                        final crown = _mvpIndex == turn.speakerIndex ? '👑 ' : '';
+                        return Padding(
+                          padding: const EdgeInsets.symmetric(vertical: 5),
+                          child: Material(
+                            color: Palette.inkRaised,
+                            shape: RoundedRectangleBorder(
+                              borderRadius: BorderRadius.circular(16),
+                              side: BorderSide(color: accent.withValues(alpha: 0.3)),
+                            ),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(16),
+                              onTap: () {
+                                Navigator.pop(sheetCtx);
+                                _replayTurn(turn);
+                              },
+                              onLongPress: () {
+                                Navigator.pop(sheetCtx);
+                                unawaited(_shareTurn(turn));
+                              },
+                              child: Padding(
+                                padding: const EdgeInsets.fromLTRB(14, 10, 14, 12),
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(
+                                      '$crown${p.characterName} · ${p.speakStyle.label}',
+                                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: accent),
+                                    ),
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      turn.text,
+                                      style: const TextStyle(
+                                        fontFamily: voiceFont,
+                                        fontSize: 17,
+                                        height: 1.32,
+                                        color: Palette.bone,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVideoStage(bool still, double stageHeight, double stageWidth) {
     final secs = _elapsed.inMicroseconds / 1e6;
-    Widget actor(int i) {
+    Widget tile(int i) {
       final obj = widget.participants[i];
       final accent = Palette.accent(_personas[i].category);
+      final active = _activeSpeaker == i;
       return Expanded(
-        child: _GroupActor(
+        child: _VideoCallTile(
           object: obj,
           persona: _personas[i],
           accent: accent,
-          compact: _count >= 3,
-          active: _activeSpeaker == i,
-          speaking: _activeSpeaker == i && _voice.speaking.value,
+          active: active,
+          speaking: active && _voice.speaking.value,
+          thinking: active && _generating && !_voice.speaking.value,
           isMvp: _mvpIndex == i,
-          voiceLevel: _activeSpeaker == i ? _voiceLevel : 0,
-          bob: still ? 0 : math.sin((secs + i * 0.9) * 2 * math.pi / (3.1 + i * 0.15)) * 6,
+          voiceLevel: active ? _voiceLevel : 0,
+          bob: still ? 0 : math.sin((secs + i * 0.9) * 2 * math.pi / (3.1 + i * 0.15)) * 5,
           onTap: () => _passMicTo(i),
           onLongPress: () => _crownMvp(i),
         ),
       );
     }
 
-    final grid = _count <= 3
-        ? Row(children: [for (var i = 0; i < _count; i++) actor(i)])
-        : Column(
-            children: [
-              Expanded(child: Row(children: [actor(0), actor(1)])),
-              Expanded(child: Row(children: [actor(2), actor(3)])),
-            ],
-          );
+    final Widget grid;
+    if (_count == 2) {
+      grid = Row(
+        children: [tile(0), const SizedBox(width: 10), tile(1)],
+      );
+    } else if (_count == 3) {
+      grid = Column(
+        children: [
+          Expanded(child: Row(children: [tile(0), const SizedBox(width: 10), tile(1)])),
+          const SizedBox(height: 10),
+          Expanded(child: Row(children: [tile(2)])),
+        ],
+      );
+    } else {
+      grid = Column(
+        children: [
+          Expanded(child: Row(children: [tile(0), const SizedBox(width: 10), tile(1)])),
+          const SizedBox(height: 10),
+          Expanded(child: Row(children: [tile(2), const SizedBox(width: 10), tile(3)])),
+        ],
+      );
+    }
 
     return Stack(
       clipBehavior: Clip.none,
@@ -948,7 +1243,7 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
                     opacity: opacity,
                     child: Transform.scale(
                       scale: 0.9 + age * 0.5,
-                      child: Text(r.emoji, style: const TextStyle(fontSize: 28)),
+                      child: Text(r.emoji, style: const TextStyle(fontSize: 30)),
                     ),
                   ),
                 ),
@@ -959,409 +1254,357 @@ HOW TO BE GENUINELY HILARIOUS (FOLLOW THIS ENERGY!):
     );
   }
 
+  Widget _buildLiveCaptionCard() {
+    final latest = _turns.isNotEmpty ? _turns.last : null;
+    final isObject = latest != null && latest.speakerIndex >= 0;
+    final persona = isObject ? _personas[latest.speakerIndex] : null;
+    final accent = persona != null ? Palette.accent(persona.category) : Palette.muted;
+    final waiting = latest == null || (latest.streaming && latest.text.trim().isEmpty);
+    final crown = isObject && _mvpIndex == latest.speakerIndex ? '👑 ' : '';
+
+    return Material(
+      color: Palette.inkRaised,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(20),
+        side: BorderSide(color: isObject ? accent.withValues(alpha: 0.4) : Palette.inkLine),
+      ),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(20),
+        onTap: isObject ? () => _replayTurn(latest) : _openTranscriptSheet,
+        onLongPress: isObject ? () => _shareTurn(latest) : null,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 12, 14),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Row(
+                children: [
+                  Expanded(
+                    child: Text(
+                      persona != null
+                          ? '$crown${persona.characterName} · ${persona.speakStyle.label}'
+                          : (latest != null ? 'Stage Event' : 'Getting ready…'),
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: accent),
+                    ),
+                  ),
+                  TextButton.icon(
+                    style: TextButton.styleFrom(
+                      foregroundColor: Palette.muted,
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      minimumSize: Size.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    ),
+                    onPressed: _openTranscriptSheet,
+                    icon: const Icon(Icons.notes_rounded, size: 16),
+                    label: Text(
+                      _turns.isEmpty ? 'Transcript' : 'Transcript (${_turns.length})',
+                      style: const TextStyle(fontSize: 12),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 6),
+              if (waiting)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 6),
+                  child: Row(
+                    children: [
+                      ThinkingOrb(state: OrbState.composing, size: 22, theme: OrbTheme.dark),
+                      SizedBox(width: 10),
+                      Text('Cooking up a comeback…', style: TextStyle(fontSize: 14, color: Palette.muted)),
+                    ],
+                  ),
+                )
+              else
+                Text(
+                  latest.text,
+                  maxLines: 3,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: voiceFont,
+                    fontSize: 19,
+                    height: 1.3,
+                    color: Palette.bone,
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildCallDock() {
+    return ValueListenableBuilder<bool>(
+      valueListenable: _speech.listening,
+      builder: (context, listening, _) => Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (listening)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: ValueListenableBuilder<String>(
+                valueListenable: _speech.transcript,
+                builder: (_, words, _) => Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  decoration: BoxDecoration(
+                    color: Palette.surfaceHigh,
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: Palette.bone.withValues(alpha: 0.4)),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(Icons.graphic_eq_rounded, color: Palette.live, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          words.isEmpty ? 'Listening… tap Mic when done' : words,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 14, color: Palette.bone),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            )
+          else if (_showReactions)
+            Padding(
+              padding: const EdgeInsets.only(bottom: 10),
+              child: Container(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                decoration: BoxDecoration(
+                  color: Palette.surfaceHigh,
+                  borderRadius: BorderRadius.circular(24),
+                  border: Border.all(color: Palette.inkLine),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final r in _crowdReactions)
+                      IconButton(
+                        visualDensity: VisualDensity.compact,
+                        onPressed: () {
+                          _triggerReaction(r.emoji, r.hint, r.sfx);
+                          setState(() => _showReactions = false);
+                        },
+                        icon: Text(r.emoji, style: const TextStyle(fontSize: 22)),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+            decoration: BoxDecoration(
+              color: Palette.surfaceContainer,
+              borderRadius: BorderRadius.circular(28),
+              border: Border.all(color: Palette.inkLine),
+            ),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [
+                _DockIconButton(
+                  icon: listening ? Icons.stop_rounded : Icons.mic_rounded,
+                  tooltip: listening ? 'Stop & send' : 'Speak a topic',
+                  highlighted: listening,
+                  onTap: _toggleMic,
+                ),
+                _DockIconButton(
+                  icon: Icons.casino_rounded,
+                  tooltip: 'Plot Twist',
+                  onTap: () => _triggerPartyMode(_partyModes.first),
+                ),
+                _DockIconButton(
+                  icon: _showReactions ? Icons.emoji_emotions_rounded : Icons.emoji_emotions_outlined,
+                  tooltip: 'React',
+                  highlighted: _showReactions,
+                  onTap: () {
+                    HapticFeedback.selectionClick();
+                    setState(() => _showReactions = !_showReactions);
+                  },
+                ),
+                _DockIconButton(
+                  icon: Icons.chat_bubble_outline_rounded,
+                  tooltip: 'Topics & Type',
+                  onTap: _openTopicsSheet,
+                ),
+                FilledButton.icon(
+                  style: FilledButton.styleFrom(
+                    backgroundColor: _autoPlay ? Palette.surfaceHigh : Palette.bone,
+                    foregroundColor: _autoPlay ? Palette.bone : Palette.ink,
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22)),
+                    textStyle: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                  ),
+                  onPressed: _toggleAutoPlay,
+                  icon: Icon(_autoPlay ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 20),
+                  label: Text(_autoPlay ? 'Pause' : (_autoPausedByLimit ? 'Keep going' : 'Play')),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final still = MediaQuery.disableAnimationsOf(context);
-    final size = MediaQuery.sizeOf(context);
-    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 60;
-    final stageHeight = keyboardOpen ? 0.0 : size.height * (_count == 4 ? 0.31 : 0.26);
-
     return Scaffold(
       backgroundColor: Palette.ink,
-      body: SafeArea(
-        child: Column(
+      appBar: AppBar(
+        titleSpacing: 0,
+        title: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
           children: [
-            // Clean Top bar: Back, Room Title + Vibe, Share Highlight, Pause/Resume
-            Padding(
-              padding: const EdgeInsets.fromLTRB(6, 6, 10, 2),
-              child: Row(
-                children: [
-                  IconButton(
-                    icon: const Icon(Icons.arrow_back_rounded, color: Palette.bone),
-                    onPressed: () => Navigator.pop(context),
-                    tooltip: 'Back',
-                  ),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Text(
-                          _roomTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(fontFamily: voiceFont, fontSize: 21, color: Palette.bone),
-                        ),
-                        ValueListenableBuilder<String>(
-                          valueListenable: _voice.activeEngine,
-                          builder: (_, engine, _) => Text(
-                            engine.isEmpty
-                                ? '${widget.vibe.label} · Hold object for 👑 MVP'
-                                : '${widget.vibe.label} · $engine',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 11, color: Palette.muted),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  IconButton(
-                    icon: const Icon(Icons.ios_share_rounded, color: Palette.bone, size: 20),
-                    onPressed: _openShareMenu,
-                    tooltip: 'Share video clip or banter card',
-                  ),
-                  Material(
-                    color: Palette.inkRaised,
-                    borderRadius: BorderRadius.circular(14),
-                    child: InkWell(
-                      borderRadius: BorderRadius.circular(14),
-                      onTap: _toggleAutoPlay,
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-                        child: Row(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              _autoPlay ? Icons.pause_rounded : Icons.play_arrow_rounded,
-                              size: 16,
-                              color: Palette.bone,
-                            ),
-                            const SizedBox(width: 4),
-                            Text(
-                              _autoPlay ? 'Pause' : (_autoPausedByLimit ? 'Keep going' : 'Resume'),
-                              style: const TextStyle(fontSize: 12, color: Palette.bone),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
+            Text(
+              _roomTitle,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(fontFamily: voiceFont, fontSize: 21, color: Palette.bone),
             ),
-
-            // Slim Control Strip: Spice, Lang, SFX mute (horizontally scrollable for narrow screens)
-            Padding(
-              padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                  InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: _cycleSpice,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: Palette.inkRaised,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: _spice == _SpiceLevel.chaotic
-                              ? Palette.warn.withValues(alpha: 0.65)
-                              : Palette.inkLine,
-                        ),
-                      ),
-                      child: Text(_spice.label, style: const TextStyle(fontSize: 12, color: Palette.bone)),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  PopupMenuButton<SpeakStyle>(
-                    tooltip: 'Set conversation language for everyone',
-                    color: Palette.inkRaised,
-                    onSelected: _setAllLanguage,
-                    itemBuilder: (_) => [
-                      for (final s in SpeakStyle.values)
-                        PopupMenuItem<SpeakStyle>(
-                          value: s,
-                          child: Text(
-                            s.label,
-                            style: TextStyle(
-                              color: _sharedStyle == s ? Palette.bone : Palette.muted,
-                              fontWeight: _sharedStyle == s ? FontWeight.w600 : FontWeight.normal,
-                            ),
-                          ),
-                        ),
-                    ],
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: Palette.inkRaised,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: Palette.inkLine),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          const Icon(Icons.translate_rounded, size: 14, color: Palette.bone),
-                          const SizedBox(width: 4),
-                          Text(
-                            _sharedStyle?.label ?? 'Lang',
-                            style: const TextStyle(fontSize: 12, color: Palette.bone),
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(width: 8),
-                  InkWell(
-                    borderRadius: BorderRadius.circular(14),
-                    onTap: _toggleSfx,
-                    child: Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
-                      decoration: BoxDecoration(
-                        color: Palette.inkRaised,
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: Palette.inkLine),
-                      ),
-                      child: Text(
-                        _sfxMuted ? '🔇 SFX' : '🔊 SFX',
-                        style: TextStyle(fontSize: 12, color: _sfxMuted ? Palette.muted : Palette.bone),
-                      ),
-                    ),
-                  ),
-                ],
-              ),
-              ),
-            ),
-
-            // Hovering N-object stage + floating emoji reactions (auto-collapses while keyboard is open)
-            if (!keyboardOpen)
-              SizedBox(
-                height: stageHeight,
-                child: ValueListenableBuilder<int>(
-                  valueListenable: _stageTick,
-                  builder: (_, _, _) => _buildStage(still, stageHeight, size.width),
-                ),
-              ),
-
-            // Group transcript (tap to replay, long-press to share Quote Card)
-            Expanded(
-              child: ListView.builder(
-                reverse: true,
-                padding: const EdgeInsets.fromLTRB(16, 4, 16, 10),
-                itemCount: _turns.length,
-                itemBuilder: (context, i) {
-                  final turn = _turns[_turns.length - 1 - i];
-                  if (turn.speakerIndex == -1) {
-                    return Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 6),
-                      child: Center(
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
-                          decoration: BoxDecoration(
-                            color: Palette.inkLine,
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Text(
-                            turn.text,
-                            textAlign: TextAlign.center,
-                            style: const TextStyle(fontSize: 13, color: Palette.bone),
-                          ),
-                        ),
-                      ),
-                    );
-                  }
-                  final p = _personas[turn.speakerIndex];
-                  final accent = Palette.accent(p.category);
-                  final alignRight = turn.speakerIndex.isOdd;
-                  final waiting = turn.streaming && turn.text.trim().isEmpty;
-                  final crown = _mvpIndex == turn.speakerIndex ? '👑 ' : '';
-                  return Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 5),
-                    child: Align(
-                      alignment: alignRight ? Alignment.centerRight : Alignment.centerLeft,
-                      child: ConstrainedBox(
-                        constraints: BoxConstraints(maxWidth: size.width * 0.80),
-                        child: Material(
-                          color: Palette.inkRaised,
-                          borderRadius: BorderRadius.circular(18),
-                          child: InkWell(
-                            borderRadius: BorderRadius.circular(18),
-                            onTap: () => _replayTurn(turn),
-                            onLongPress: () => _shareTurn(turn),
-                            child: Container(
-                              padding: const EdgeInsets.fromLTRB(14, 9, 14, 10),
-                              decoration: BoxDecoration(
-                                borderRadius: BorderRadius.circular(18),
-                                border: Border.all(color: accent.withValues(alpha: 0.35)),
-                              ),
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                mainAxisSize: MainAxisSize.min,
-                                children: [
-                                  Text(
-                                    '$crown${p.characterName} · ${p.speakStyle.label}',
-                                    style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: accent),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  if (waiting)
-                                    const ThinkingOrb(state: OrbState.composing, size: 22, theme: OrbTheme.dark)
-                                  else
-                                    Text(
-                                      turn.text,
-                                      style: const TextStyle(
-                                        fontFamily: voiceFont,
-                                        fontSize: 17,
-                                        height: 1.32,
-                                        color: Palette.bone,
-                                      ),
-                                    ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                      ),
-                    ),
-                  );
-                },
-              ),
-            ),
-
-            // Live Crowd Reaction bar + Party Modes (hidden while typing so keyboard never overflows)
-            if (!keyboardOpen) ...[
-              Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 6),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                  children: [
-                    for (final r in _crowdReactions)
-                      InkWell(
-                        borderRadius: BorderRadius.circular(16),
-                        onTap: () => _triggerReaction(r.emoji, r.hint, r.sfx),
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                          decoration: BoxDecoration(
-                            color: Palette.inkRaised,
-                            borderRadius: BorderRadius.circular(16),
-                            border: Border.all(color: Palette.inkLine),
-                          ),
-                          child: Text(r.emoji, style: const TextStyle(fontSize: 17)),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-
-              SizedBox(
-                height: 34,
-                child: ListView.separated(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  itemCount: _partyModes.length,
-                  separatorBuilder: (_, _) => const SizedBox(width: 8),
-                  itemBuilder: (_, i) {
-                    final mode = _partyModes[i];
-                    return ActionChip(
-                      visualDensity: VisualDensity.compact,
-                      backgroundColor: Palette.inkRaised,
-                      side: const BorderSide(color: Palette.inkLine),
-                      label: Text(mode.label, style: const TextStyle(fontSize: 12, color: Palette.bone)),
-                      onPressed: () => _triggerPartyMode(mode),
-                    );
-                  },
-                ),
-              ),
-              const SizedBox(height: 6),
-            ],
-
-            // Human moderator voice + text composer
-            Padding(
-              padding: const EdgeInsets.fromLTRB(12, 0, 12, 10),
-              child: ValueListenableBuilder<bool>(
-                valueListenable: _speech.listening,
-                builder: (context, listening, _) => Row(
-                  children: [
-                    Expanded(
-                      child: Container(
-                        constraints: const BoxConstraints(minHeight: 46),
-                        padding: const EdgeInsets.symmetric(horizontal: 14),
-                        decoration: BoxDecoration(
-                          color: Palette.inkRaised,
-                          borderRadius: BorderRadius.circular(23),
-                          border: Border.all(color: listening ? Palette.bone.withValues(alpha: 0.4) : Palette.inkLine),
-                        ),
-                        child: listening
-                            ? ValueListenableBuilder<String>(
-                                valueListenable: _speech.transcript,
-                                builder: (_, words, _) => Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    words.isEmpty ? 'Listening to you…' : words,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: TextStyle(
-                                      fontSize: 15,
-                                      color: words.isEmpty ? Palette.muted : Palette.bone,
-                                    ),
-                                  ),
-                                ),
-                              )
-                            : TextField(
-                                controller: _nudgeController,
-                                textInputAction: TextInputAction.send,
-                                onSubmitted: (_) => _sendNudge(),
-                                style: const TextStyle(fontSize: 15, color: Palette.bone),
-                                decoration: const InputDecoration(
-                                  isDense: true,
-                                  border: InputBorder.none,
-                                  contentPadding: EdgeInsets.symmetric(vertical: 12),
-                                  hintText: 'Toss a topic to the group…',
-                                  hintStyle: TextStyle(color: Palette.muted),
-                                ),
-                              ),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Material(
-                      color: listening ? Palette.bone : Palette.inkRaised,
-                      shape: const CircleBorder(),
-                      child: InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: _toggleMic,
-                        child: SizedBox.square(
-                          dimension: 46,
-                          child: Icon(
-                            listening ? Icons.stop_rounded : Icons.mic_rounded,
-                            color: listening ? Palette.ink : Palette.bone,
-                            size: 20,
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: 6),
-                    Material(
-                      color: Palette.bone,
-                      shape: const CircleBorder(),
-                      child: InkWell(
-                        customBorder: const CircleBorder(),
-                        onTap: () => _sendNudge(),
-                        child: const SizedBox.square(
-                          dimension: 46,
-                          child: Icon(Icons.arrow_upward_rounded, color: Palette.ink, size: 22),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+            ValueListenableBuilder<String>(
+              valueListenable: _voice.activeEngine,
+              builder: (_, engine, _) => Text(
+                engine.isEmpty ? '${widget.vibe.label} · ${_spice.label}' : '${widget.vibe.label} · $engine',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 11, color: Palette.muted),
               ),
             ),
           ],
+        ),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.ios_share_rounded, size: 21),
+            onPressed: _openShareMenu,
+            tooltip: 'Share video clip or banter card',
+          ),
+          PopupMenuButton<String>(
+            tooltip: 'Room settings',
+            onSelected: (action) {
+              if (action == 'spice') {
+                _cycleSpice();
+              } else if (action == 'lang') {
+                _openLanguageSheet();
+              } else if (action == 'sfx') {
+                _toggleSfx();
+              }
+            },
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'spice',
+                child: Row(
+                  children: [
+                    const Icon(Icons.local_fire_department_rounded, size: 18, color: Palette.warn),
+                    const SizedBox(width: 10),
+                    Text('Energy: ${_spice.label}'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'lang',
+                child: Row(
+                  children: [
+                    const Icon(Icons.translate_rounded, size: 18, color: Palette.bone),
+                    const SizedBox(width: 10),
+                    Text('Language: ${_sharedStyle?.label ?? 'Mixed'}'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'sfx',
+                child: Row(
+                  children: [
+                    Icon(_sfxMuted ? Icons.volume_off_rounded : Icons.volume_up_rounded, size: 18, color: Palette.bone),
+                    const SizedBox(width: 10),
+                    Text(_sfxMuted ? 'Unmute SFX' : 'Mute SFX'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ],
+      ),
+      body: SafeArea(
+        top: false,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+          child: Column(
+            children: [
+              // Live Video-Call Tile Grid Stage
+              Expanded(
+                child: LayoutBuilder(
+                  builder: (_, constraints) => ValueListenableBuilder<int>(
+                    valueListenable: _stageTick,
+                    builder: (_, _, _) => _buildVideoStage(still, constraints.maxHeight, constraints.maxWidth),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              // Live Captions Card (tap to replay, tap Transcript for full chat)
+              _buildLiveCaptionCard(),
+              const SizedBox(height: 12),
+              // Standard 5-button Call Control Dock
+              _buildCallDock(),
+            ],
+          ),
         ),
       ),
     );
   }
 }
 
-class _GroupActor extends StatelessWidget {
-  const _GroupActor({
+class _DockIconButton extends StatelessWidget {
+  const _DockIconButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.highlighted = false,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool highlighted;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tooltip(
+      message: tooltip,
+      child: Material(
+        color: highlighted ? Palette.bone : Palette.inkRaised,
+        shape: const CircleBorder(),
+        child: InkWell(
+          customBorder: const CircleBorder(),
+          onTap: onTap,
+          child: SizedBox.square(
+            dimension: 46,
+            child: Icon(icon, size: 21, color: highlighted ? Palette.ink : Palette.bone),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _VideoCallTile extends StatelessWidget {
+  const _VideoCallTile({
     required this.object,
     required this.persona,
     required this.accent,
-    required this.compact,
     required this.active,
     required this.speaking,
+    required this.thinking,
     required this.isMvp,
     required this.voiceLevel,
     required this.bob,
@@ -1372,9 +1615,9 @@ class _GroupActor extends StatelessWidget {
   final SavedObject object;
   final Persona persona;
   final Color accent;
-  final bool compact;
   final bool active;
   final bool speaking;
+  final bool thinking;
   final bool isMvp;
   final double voiceLevel;
   final double bob;
@@ -1383,64 +1626,161 @@ class _GroupActor extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final scale = active ? 1.0 + voiceLevel * 0.09 : 0.88;
+    final scale = active ? 1.0 + voiceLevel * 0.08 : 0.94;
     return GestureDetector(
-      behavior: HitTestBehavior.opaque,
       onTap: onTap,
       onLongPress: onLongPress,
-      child: AnimatedOpacity(
-        duration: const Duration(milliseconds: 220),
-        opacity: active ? 1.0 : 0.56,
-        child: Padding(
-          padding: EdgeInsets.symmetric(horizontal: compact ? 4 : 8, vertical: 2),
-          child: Column(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 200),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(20),
+          gradient: RadialGradient(
+            colors: [
+              accent.withValues(alpha: speaking ? 0.24 : (active ? 0.16 : 0.08)),
+              Palette.surfaceContainer,
+            ],
+            radius: 0.9,
+          ),
+          border: Border.all(
+            color: speaking ? accent : (active ? accent.withValues(alpha: 0.65) : Palette.inkLine),
+            width: speaking ? 2.5 : (active ? 1.6 : 1.0),
+          ),
+          boxShadow: speaking
+              ? [BoxShadow(color: accent.withValues(alpha: 0.22 + voiceLevel * 0.18), blurRadius: 18, spreadRadius: 1)]
+              : null,
+        ),
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(18),
+          child: Stack(
+            fit: StackFit.expand,
             children: [
-              Expanded(
-                child: Stack(
-                  alignment: Alignment.topCenter,
-                  clipBehavior: Clip.none,
-                  children: [
-                    Center(
-                      child: Transform.translate(
-                        offset: Offset(0, bob),
-                        child: Transform.scale(
-                          scale: scale,
-                          child: _CutoutView(cutout: object.cutout, accent: accent, glowing: speaking),
-                        ),
-                      ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(12, 16, 12, 46),
+                child: Center(
+                  child: Transform.translate(
+                    offset: Offset(0, bob),
+                    child: Transform.scale(
+                      scale: scale,
+                      child: _CutoutView(cutout: object.cutout, accent: accent, glowing: speaking),
                     ),
-                    if (isMvp)
-                      Positioned(
-                        top: -2,
-                        child: Transform.translate(
-                          offset: Offset(0, bob * 0.6),
-                          child: const Text('👑', style: TextStyle(fontSize: 20)),
+                  ),
+                ),
+              ),
+              // Top-left live speaking / thinking badge
+              if (speaking || thinking)
+                Positioned(
+                  top: 10,
+                  left: 10,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                    decoration: BoxDecoration(
+                      color: Palette.ink.withValues(alpha: 0.8),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: speaking ? accent.withValues(alpha: 0.7) : Palette.inkLine),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (speaking)
+                          _AudioBars(color: accent, level: voiceLevel)
+                        else
+                          const SizedBox.square(
+                            dimension: 10,
+                            child: CircularProgressIndicator(strokeWidth: 1.8, color: Palette.muted),
+                          ),
+                        const SizedBox(width: 5),
+                        Text(
+                          speaking ? 'LIVE' : '…',
+                          style: TextStyle(
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            letterSpacing: 0.5,
+                            color: speaking ? accent : Palette.muted,
+                          ),
                         ),
-                      ),
-                  ],
+                      ],
+                    ),
+                  ),
                 ),
-              ),
-              const SizedBox(height: 2),
-              Text(
-                persona.characterName,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontFamily: voiceFont,
-                  fontSize: compact ? 15 : 18,
-                  color: active ? Palette.bone : Palette.muted,
+              // Top-right MVP Crown
+              if (isMvp)
+                Positioned(
+                  top: 8,
+                  right: 8,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: Palette.ink.withValues(alpha: 0.82),
+                      borderRadius: BorderRadius.circular(12),
+                      border: Border.all(color: Palette.warn.withValues(alpha: 0.6)),
+                    ),
+                    child: const Text('👑 MVP', style: TextStyle(fontSize: 10, fontWeight: FontWeight.w700, color: Palette.warn)),
+                  ),
                 ),
-              ),
-              Text(
-                speaking ? '🎤 speaking…' : persona.speakStyle.label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontSize: 10, color: active ? accent : Palette.muted),
+              // Bottom-left frosted character nameplate
+              Positioned(
+                left: 10,
+                right: 10,
+                bottom: 10,
+                child: Align(
+                  alignment: Alignment.bottomLeft,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                    decoration: BoxDecoration(
+                      color: Palette.ink.withValues(alpha: 0.78),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Flexible(
+                          child: Text(
+                            persona.characterName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontFamily: voiceFont, fontSize: 16, color: Palette.bone),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        Text(
+                          persona.speakStyle.label,
+                          style: TextStyle(fontSize: 10, fontWeight: FontWeight.w600, color: accent),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
               ),
             ],
           ),
         ),
       ),
+    );
+  }
+}
+
+class _AudioBars extends StatelessWidget {
+  const _AudioBars({required this.color, required this.level});
+  final Color color;
+  final double level;
+
+  @override
+  Widget build(BuildContext context) {
+    final h1 = 4.0 + level * 7.0;
+    final h2 = 6.0 + level * 9.0;
+    final h3 = 4.0 + level * 6.0;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.end,
+      children: [
+        for (final h in [h1, h2, h3])
+          Container(
+            width: 2.5,
+            height: h.clamp(4.0, 14.0),
+            margin: const EdgeInsets.symmetric(horizontal: 1),
+            decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(2)),
+          ),
+      ],
     );
   }
 }
