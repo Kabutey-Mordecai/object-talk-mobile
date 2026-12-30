@@ -25,6 +25,7 @@ class ConversationPanel extends StatefulWidget {
     this.voiceProblem,
     this.avatar,
     this.onExportVideo,
+    this.onOpenVoiceStudio,
   });
 
   final Conversation conversation;
@@ -41,6 +42,9 @@ class ConversationPanel extends StatefulWidget {
 
   /// Optional callback to export the solo chat's spoken clips as a 9:16 MP4.
   final VoidCallback? onExportVideo;
+
+  /// Optional callback to open the Voice Casting Studio.
+  final VoidCallback? onOpenVoiceStudio;
 
   @override
   State<ConversationPanel> createState() => _ConversationPanelState();
@@ -228,6 +232,7 @@ class _ConversationPanelState extends State<ConversationPanel> {
                           handsFree: _handsFree,
                           onToggleHandsFree: _toggleHandsFree,
                           onExportVideo: widget.onExportVideo,
+                          onOpenVoiceStudio: widget.onOpenVoiceStudio,
                         ),
                       ),
                       const SizedBox(height: 10),
@@ -328,6 +333,7 @@ class _Header extends StatelessWidget {
     required this.onToggleHandsFree,
     this.activeEngine,
     this.onExportVideo,
+    this.onOpenVoiceStudio,
   });
   final Conversation conversation;
   final ValueNotifier<bool> speaking;
@@ -337,6 +343,7 @@ class _Header extends StatelessWidget {
   final bool handsFree;
   final VoidCallback onToggleHandsFree;
   final VoidCallback? onExportVideo;
+  final VoidCallback? onOpenVoiceStudio;
 
   @override
   Widget build(BuildContext context) {
@@ -430,16 +437,16 @@ class _Header extends StatelessWidget {
         const SizedBox(width: 6),
         Semantics(
           button: true,
-          label: 'Customize voice and age',
+          label: 'Voice Casting Studio',
           child: Material(
             color: Palette.inkRaised,
             shape: const CircleBorder(),
             child: InkWell(
               customBorder: const CircleBorder(),
-              onTap: () => _openPersonaSheet(context),
+              onTap: onOpenVoiceStudio ?? () => _openPersonaSheet(context),
               child: const SizedBox.square(
                 dimension: 38,
-                child: Icon(Icons.tune_rounded, size: 19, color: Palette.bone),
+                child: Icon(Icons.record_voice_over_rounded, size: 19, color: Palette.bone),
               ),
             ),
           ),

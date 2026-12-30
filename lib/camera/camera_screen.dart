@@ -23,6 +23,7 @@ import '../conversation/conversation_panel.dart';
 import '../storage/meeting_store.dart';
 import '../storage/object_store.dart';
 import '../ui/theme.dart';
+import '../ui/voice_studio_sheet.dart';
 import '../video/video_exporter.dart';
 import '../vision/cutout.dart';
 import '../voice/voice.dart';
@@ -344,6 +345,32 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
     await _refreshSaved();
   }
 
+  Future<void> _openVoiceStudio(SavedObject item) async {
+    await _voice.stop();
+    if (!mounted) return;
+    await showVoiceStudioSheet(
+      context,
+      persona: item.persona,
+      cutout: item.cutout,
+      voice: _voice,
+      onSave: (updated) => unawaited(_updateSavedPersona(item, updated)),
+    );
+  }
+
+  Future<void> _openActiveVoiceStudio() async {
+    final conv = _conversation;
+    if (conv == null) return;
+    await _voice.stop();
+    if (!mounted) return;
+    await showVoiceStudioSheet(
+      context,
+      persona: conv.persona,
+      cutout: _cutout,
+      voice: _voice,
+      onSave: conv.updatePersona,
+    );
+  }
+
   Future<void> _exportSoloVideo() async {
     final conv = _conversation;
     final cutout = _cutout;
@@ -593,6 +620,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
               onOpenSaved: _openSaved,
               onDeleteSaved: _deleteSaved,
               onUpdateSaved: _updateSavedPersona,
+              onOpenVoiceStudio: _openVoiceStudio,
               onMeet: _saved.length >= 2 ? _openMeetPicker : null,
               onOpenMeeting: _openSavedMeeting,
               onDownloadMeetingVideo: _downloadMeetingVideo,
@@ -663,6 +691,7 @@ class _CameraScreenState extends State<CameraScreen> with WidgetsBindingObserver
               topFraction: _hoverBand.$2,
               avatar: cutout,
               onExportVideo: _exportSoloVideo,
+              onOpenVoiceStudio: _openActiveVoiceStudio,
             ),
         ],
       ),

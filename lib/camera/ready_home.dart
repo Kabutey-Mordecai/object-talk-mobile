@@ -25,6 +25,7 @@ class ReadyHome extends StatefulWidget {
     required this.onOpenSaved,
     required this.onDeleteSaved,
     this.onUpdateSaved,
+    this.onOpenVoiceStudio,
     required this.onMeet,
     this.onOpenMeeting,
     this.onDownloadMeetingVideo,
@@ -40,6 +41,7 @@ class ReadyHome extends StatefulWidget {
   final void Function(SavedObject) onOpenSaved;
   final void Function(SavedObject) onDeleteSaved;
   final void Function(SavedObject, Persona)? onUpdateSaved;
+  final void Function(SavedObject)? onOpenVoiceStudio;
   final VoidCallback? onMeet;
   final void Function(SavedMeeting)? onOpenMeeting;
   final void Function(SavedMeeting)? onDownloadMeetingVideo;
@@ -614,6 +616,26 @@ class _ReadyHomeState extends State<ReadyHome> {
                 style: const TextStyle(fontSize: 13, color: Palette.muted),
               ),
               const SizedBox(height: 14),
+              if (widget.onOpenVoiceStudio != null) ...[
+                ListTile(
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    side: const BorderSide(color: Palette.inkLine),
+                  ),
+                  tileColor: Palette.inkRaised,
+                  leading: const Icon(Icons.record_voice_over_rounded, color: Palette.bone),
+                  title: const Text('Voice Casting Studio', style: TextStyle(color: Palette.bone, fontWeight: FontWeight.w600)),
+                  subtitle: const Text(
+                    'Audition archetypes, preview voices & lock permanently',
+                    style: TextStyle(fontSize: 12, color: Palette.muted),
+                  ),
+                  onTap: () {
+                    Navigator.pop(sheetCtx);
+                    widget.onOpenVoiceStudio!(item);
+                  },
+                ),
+                const SizedBox(height: 8),
+              ],
               ListTile(
                 shape: RoundedRectangleBorder(
                   borderRadius: BorderRadius.circular(14),
